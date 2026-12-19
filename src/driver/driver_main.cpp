@@ -325,6 +325,7 @@ class Provider : public vr::IServerTrackedDeviceProvider {
     cfg.dir = dir_;
     cfg.per_headset = true;
     g_sync = std::make_unique<Sync>(cfg, [](const std::string &s) { Log(s); });
+    lhs::Watch(*g_sync);
     g_gravity = std::make_unique<Gravity>(dir_, [](const std::string &s) { Log(s); });
     g_gravity->SetRecord([](double t, const std::string &s) { if (g_sync) g_sync->Rec(t, "%s", s.c_str()); });
     g_rel = std::make_unique<Relations>(dir_, [](const std::string &s) { Log(s); });

@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "../common/lhs_dots.h"
 #include "../common/lhs_fork.h"
 #include "json.h"
 #include "lhs_driver.h"
@@ -43,6 +44,14 @@ std::string g_module, g_heartbeat, g_caminfo;
 double g_heartbeat_t = -1;
 long g_lines = 0, g_lines_at = 0;
 double g_lps = 0, g_rate_t = 0;
+
+// the camera view (lhs_dots.h), under g_dm. Sync calls OnDots with its own lock held: nothing under g_dm calls Sync
+HANDLE g_dmap;
+LhsDots *g_d;
+std::mutex g_dm;
+LhsDotsHead g_dh;                          // what g_d->head holds
+std::vector<V3> g_placed, g_facing;        // the base stations in g_dh.serial, headset space; empty: not aligned
+std::map<int, std::vector<V3>> g_outline;  // each camera's image outline, directions from the head
 
 void Copy(char *dst, size_t n, const std::string &s) {
   strncpy(dst, s.c_str(), n - 1);
@@ -107,6 +116,132 @@ void OnInfo(const std::string &line) {
     a = b + 2;
   }
 }
+
+// ---------------------------------------------------------------- the camera view
+
+void Direction(V3 d, float &az, float &el) {
+  az = (float)(std::atan2(d.x, -d.z) * kDeg);
+  el = (float)(std::atan2(d.y, std::hypot(d.x, d.z)) * kDeg);
+}
+
+// the image's outline, clockwise from its top left corner
+std::vector<V3> Outline(const Optics &o, int cam) {
+  std::vector<V3> e;
+  int w, h;
+  if (!o.Size(cam, w, h)) return e;
+  const int side = LHS_DOTS_EDGE / 4;
+  const double cx[5] = {0, w - 1., w - 1., 0, 0}, cy[5] = {0, 0, h - 1., h - 1., 0};
+  for (int i = 0; i < side * 4; i++) {
+    int k = i / side;
+    double f = (double)(i % side) / side;
+    V3 at, d;
+    if (o.Ray(cam, cx[k] + (cx[k + 1] - cx[k]) * f, cy[k] + (cy[k + 1] - cy[k]) * f, at, d)) e.push_back(d);
+  }
+  return e;
+}
+
+LhsCamView *View(int cam) {
+  for (int i = 0; i < g_dh.ncam; i++)
+    if (g_dh.cam[i].id == cam) return &g_dh.cam[i];
+  if (g_dh.ncam == LHS_DOTS_CAMS) return nullptr;
+  LhsCamView &v = g_dh.cam[g_dh.ncam++];
+  v = LhsCamView{};
+  v.id = cam;
+  return &v;
+}
+
+void PublishDots() {
+  g_dh.seq = InterlockedIncrement((volatile LONG *)&g_d->head.seq);  // odd: writing
+  MemoryBarrier();
+  memcpy((void *)&g_d->head, &g_dh, sizeof g_dh);
+  MemoryBarrier();
+  InterlockedIncrement((volatile LONG *)&g_d->head.seq);
+}
+
+void OnDots(const Sync::DotFrame &f) {
+  std::lock_guard<std::mutex> g(g_dm);
+  if (f.cam > INT8_MAX) return;
+  LhsCamView *v = View(f.cam);
+  M3 Rc;
+  V3 tc;
+  if (!v || !f.optics->Pose(f.cam, Rc, tc)) return;
+  const M3 back = T(f.R * Rc);      // camera <- headset space
+  const V3 eye = f.p + f.R * tc;
+  v->t = f.pc;
+  auto out = g_outline.find(f.cam);
+  if (out == g_outline.end()) out = g_outline.emplace(f.cam, Outline(*f.optics, f.cam)).first;
+  v->nedge = (int)out->second.size();
+  for (int i = 0; i < v->nedge; i++) Direction(f.R * out->second[i], v->edge[i][0], v->edge[i][1]);
+  Direction(f.R * V3{0, 0, -1}, g_dh.head_az, g_dh.head_el);
+  for (size_t i = 0; i < g_placed.size(); i++) {
+    Direction(g_placed[i] - f.p, g_dh.st_az[i], g_dh.st_el[i]);
+    V3 c = back * (g_placed[i] - eye);
+    LhsAim &a = v->st[i];
+    double x, y, n = std::hypot(c.x, c.y);
+    a.in_view = f.optics->Pixel(f.cam, c, x, y);
+    a.x = (float)(a.in_view ? x + 0.5 : n > 0 ? c.x / n : 0);  // lhsight's pixels have their centres at .5
+    a.y = (float)(a.in_view ? y + 0.5 : n > 0 ? c.y / n : -1);
+  }
+  int64_t n = g_d->n;
+  for (const auto &b : f.dots) {
+    LhsDot &o = g_d->ring[n % LHS_DOTS_RING];
+    const int npx = b[2], peak = b[3];
+    auto s16 = [](int q) { return (int16_t)std::clamp(q, 0, 32767); };
+    o = LhsDot{};
+    o.t = f.pc;
+    o.x10 = s16(b[0]);
+    o.y10 = s16(b[1]);
+    o.npx = s16(npx);
+    o.peak = s16(peak);
+    o.cam = (int8_t)f.cam;
+    o.station = -1;
+    o.kind = npx > kMaxPx ? LHS_DOT_LAMP : peak >= kBright ? LHS_DOT_LIGHT : LHS_DOT_DIM;
+    // the same rays, gate and size check as the solver's (Sync::Use, Solver::Support)
+    V3 at, d, at1, d1, at2, d2;
+    const double x = b[0] / 10.0 - 0.5, y = b[1] / 10.0 - 0.5;
+    if (f.optics->Ray(f.cam, x, y, at, d)) {
+      const V3 D = f.R * d;
+      o.aimed = 1;
+      Direction(D, o.az, o.el);
+      double sr = 0, off = 1e9;
+      if (f.optics->Ray(f.cam, x + 1, y, at1, d1) && f.optics->Ray(f.cam, x, y + 1, at2, d2)) sr = npx * norm(cross(d1 - d, d2 - d));
+      int k = 0;
+      if (!g_placed.empty()) Solver::Nearest(g_placed, g_facing, eye, D, k, off);
+      if (npx <= kMaxPx && off < Solver::INLIER && FromStation(sr, g_placed[k], eye, f.dot_size)) {
+        o.kind = LHS_DOT_STATION;
+        o.station = (int8_t)k;
+        V3 to = g_placed[k] - eye;
+        to = to * (1 / norm(to));
+        V3 right = cross(to, V3{0, 1, 0});
+        double rn = norm(right);
+        right = rn > 1e-6 ? right * (1 / rn) : V3{1, 0, 0};
+        o.dx = (float)(dot(D, right) * kDeg);  // under INLIER: the angle is its sine
+        o.dy = (float)(dot(D, cross(right, to)) * kDeg);
+      }
+    }
+    MemoryBarrier();
+    g_d->n = ++n;
+  }
+  PublishDots();
+}
+
+// where the stations are now, for OnDots. From Tick: the solver's alignment is that thread's
+void PlaceStations(const Sync &sync) {
+  std::vector<std::string> keys;
+  std::vector<V3> P, Z;
+  sync.PlacedStations(keys, P, Z);
+  std::lock_guard<std::mutex> g(g_dm);
+  size_t n = std::min<size_t>(keys.size(), LHS_DOTS_STATIONS);
+  g_dh.nst = (int)n;
+  for (size_t i = 0; i < LHS_DOTS_STATIONS; i++) Copy(g_dh.serial[i], sizeof g_dh.serial[i], i < n ? keys[i] : "");
+  P.resize(std::min(P.size(), n));
+  Z.resize(P.size());
+  g_dh.aligned = !P.empty();
+  g_placed = std::move(P);
+  g_facing = std::move(Z);
+}
+
+// ---------------------------------------------------------------- settings
 
 struct Settings {
   bool any_hmd = false, gravity = true, steady = true, record = false;
@@ -189,6 +324,14 @@ void Init(LogFn log) {
     Copy(g_x->repo, sizeof g_x->repo, LHS_REPO);
     g_x->connected_for = g_x->heartbeat_age = -1;
   }
+  g_dmap = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(LhsDots), LHS_DOTS_NAME);
+  if (g_dmap) g_d = (LhsDots *)MapViewOfFile(g_dmap, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(LhsDots));
+  if (g_d) {
+    memset((void *)g_d, 0, sizeof(LhsDots));
+    g_dh.magic = LHS_DOTS_MAGIC;
+    g_dh.version = LHS_DOTS_VERSION;
+    PublishDots();
+  }
   // An update from the dashboard renames the files SteamVR has open aside (*.lhs-old), as they can't be replaced
   // while in use. Nothing has them open any more
   HMODULE mod = nullptr;
@@ -201,6 +344,10 @@ void Init(LogFn log) {
       if (f.path().extension().wstring().rfind(L".lhs-old", 0) == 0) std::filesystem::remove(f.path(), ec);  // and .lhs-old2...
   }
   Log(std::string(LHS_NAME " ") + LHS_VERSION + " (updates from github.com/" + LHS_REPO + ")");
+}
+
+void Watch(Sync &sync) {
+  if (g_d) sync.on_dots = OnDots;
 }
 
 void OnLine(double now, const std::string &line) {
@@ -229,6 +376,11 @@ void OnCalibration(const std::string &json) {
   if (!JParse(json, root)) return;
   Optics optics;
   bool have = optics.Load(json, nullptr);
+  {  // maybe another headset's cameras
+    std::lock_guard<std::mutex> g(g_dm);
+    g_outline.clear();
+    g_dh.ncam = 0;
+  }
   std::lock_guard<std::mutex> g(g_m);
   auto size = [&](int id, int w, int h) {
     if (id < 0 || id >= kMaxCam || w <= 0 || h <= 0) return;
@@ -259,6 +411,7 @@ void OnCalibration(const std::string &json) {
 void Tick(double now, Sync &sync, const HeadsetLink &link, const std::function<void()> &reload) {
   if (!g_x) return;
   HandleRequest(reload);
+  if (g_d) PlaceStations(sync);
   static double last_pub = 0, last_read = -10;
   static Settings settings;
   if (now - last_pub < 0.25) return;

@@ -395,6 +395,8 @@ struct App : Actions {
 
   Mapped<QlhsStatus> shm{QLHS_SHM_NAME};
   Mapped<LhsExtra> xshm{LHS_SHM_NAME};
+  Mapped<LhsDots> dshm{LHS_DOTS_NAME};
+  int64_t dots_read = -1;  // spots taken from dshm so far, -1: none yet
   double last_upd = -1, changed_at = 0, xlast_upd = -1, xchanged_at = 0;
   std::deque<std::pair<std::string, std::string>> requests;  // setting changes waiting for the driver
   std::string req_key;  // the one it's handling
@@ -488,7 +490,49 @@ struct App : Actions {
   }
 
   // ---- the driver
+  // the cameras' spots since the last call
+  void ReadDots() {
+    CameraDots &c = m.cams;
+    while (!c.dots.empty() && m.now - c.dots.front().t > kDotsKept) c.dots.pop_front();
+    const LhsDots *d = dshm.Open() ? dshm.p : nullptr;
+    LhsDotsHead h;
+    bool ok = false;
+    for (int i = 0; d && !ok && i < 100; i++) {
+      int32_t s = d->head.seq;
+      if (s & 1) {
+        Sleep(0);
+        continue;
+      }
+      MemoryBarrier();
+      memcpy((void *)&h, (const void *)&d->head, sizeof h);
+      MemoryBarrier();
+      ok = d->head.seq == s;
+    }
+    if (d && !ok) return;  // next time
+    c.have = ok && h.magic == LHS_DOTS_MAGIC && h.version == LHS_DOTS_VERSION && h.nst >= 0 && h.nst <= LHS_DOTS_STATIONS &&
+             h.ncam >= 0 && h.ncam <= LHS_DOTS_CAMS;
+    if (!c.have) {
+      c.dots.clear();
+      dots_read = -1;
+      return;
+    }
+    for (auto &s : h.serial) s[sizeof s - 1] = 0;
+    for (int i = 0; i < h.ncam; i++) h.cam[i].nedge = std::clamp(h.cam[i].nedge, 0, LHS_DOTS_EDGE);
+    if (h.nst != c.head.nst || memcmp(h.serial, c.head.serial, sizeof h.serial)) c.dots.clear();  // their station numbers changed
+    c.head = h;
+    int64_t n = d->n;
+    MemoryBarrier();
+    if (dots_read < 0 || n < dots_read) dots_read = std::max<int64_t>(0, n - LHS_DOTS_RING / 2);  // n < : the driver started anew
+    // half the ring at most: the driver may be writing over the oldest ones
+    for (int64_t i = std::max(dots_read, n - LHS_DOTS_RING / 2); i < n; i++) {
+      const LhsDot o = d->ring[i % LHS_DOTS_RING];
+      if (m.now - o.t <= kDotsKept && o.station < h.nst) c.dots.push_back(o);
+    }
+    dots_read = n;
+  }
+
   void ReadDriver() {
+    ReadDots();
     bool have = shm.Read(m.st) && m.st.magic == QLHS_MAGIC && m.st.version == QLHS_VERSION;
     if (!have) memset(&m.st, 0, sizeof m.st);
     if (m.st.updated != last_upd) last_upd = m.st.updated, changed_at = m.now;
@@ -1000,11 +1044,11 @@ struct App : Actions {
       link.Poll(m.now, host.substr(0, host.find(':')));
       m.panel = link.info;
 
-      // draw what's visible: quickly after input (hover, presses), 30 times a second while the tracking view is on
-      // screen (its devices move), a few times a second otherwise
+      // draw what's visible: quickly after input (hover, presses), 30 times a second while the tracking view or the
+      // cameras are on screen (they move), a few times a second otherwise
       bool desk_busy = m.now - desk_input < 0.6, vr_busy = m.now - vr_input < 0.6;
-      double desk_every = desk_busy ? 1 / 60. : desk_view.page == ui::kTracking ? 1 / 30. : 0.2;
-      double vr_every = vr_busy ? 1 / 45. : vr_view.page == ui::kTracking ? 1 / 30. : 0.2;
+      double desk_every = desk_busy ? 1 / 60. : ui::Live(desk_view.page) ? 1 / 30. : 0.2;
+      double vr_every = vr_busy ? 1 / 45. : ui::Live(vr_view.page) ? 1 / 30. : 0.2;
       bool desk_vis = hwnd && IsWindowVisible(hwnd) && !IsIconic(hwnd);
       if (desk_vis && (desk_drawn < 0 || m.now - desk_drawn >= desk_every)) DrawDesktop();
       bool vr_vis = vr_up && vr::VROverlay()->IsOverlayVisible(page.main);
@@ -1065,6 +1109,8 @@ int SelfTest(App &app, HINSTANCE inst, const std::string &out) {
   line(F("driver: status %d, stale %d, state %d, SteamVR headset \"%s\", headset \"%s\" at \"%s\", %d base stations",
          m.have_status, m.stale, m.st.state, m.st.hmd, m.st.headset, m.st.headset_addr, m.st.nst));
   line(F("driver extra (LighthouseSync driver): %d, driver %s, module %s", m.have_extra, m.ex.driver_version, m.ex.module_version));
+  line(F("camera view: driver sends it %d, %d cameras, %d stations, aligned %d, %zu spots in %.0f s", m.cams.have, m.cams.head.ncam,
+         m.cams.head.nst, m.cams.head.aligned, m.cams.dots.size(), kDotsKept));
   app.log.Poll(m.log);
   line(F("log: %zu lines%s%s", m.log.size(), m.log.empty() ? "" : ", last: ", m.log.empty() ? "" : m.log.back().c_str()));
 

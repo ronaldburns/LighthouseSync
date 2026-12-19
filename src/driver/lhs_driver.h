@@ -12,6 +12,8 @@ namespace lhs {
 using LogFn = std::function<void(const std::string &)>;
 // Provider::Init: maps the shared memory and removes the old files an update renamed aside
 void Init(LogFn log);
+// Provider::Init, once the Sync is made and before the headset link starts: its spots go to the camera view (lhs_dots.h)
+void Watch(Sync &sync);
 // net.cpp, the headset link's thread: every line from the headset, and the camera calibration once it's read
 void OnLine(double now, const std::string &line);
 void OnCalibration(const std::string &json);

@@ -4,9 +4,11 @@
 #pragma once
 #include <stdint.h>
 
+#include <deque>
 #include <string>
 #include <vector>
 
+#include "../common/lhs_dots.h"
 #include "../common/lhs_fork.h"
 
 namespace lhs {
@@ -74,8 +76,16 @@ struct Prefs {
   std::vector<std::string> known_stations;  // base stations SteamVR has shown on this PC
 };
 
+// the cameras' light spots as the driver labels them (lhs_dots.h), for the Cameras page
+struct CameraDots {
+  bool have = false;         // the running driver sends them
+  LhsDotsHead head{};
+  std::deque<LhsDot> dots;   // the last kDotsKept seconds, oldest first
+};
+constexpr double kDotsKept = 20;
+
 struct Model {
-  double now = 0;  // seconds, monotonic
+  double now = 0;  // seconds, monotonic; on Windows the driver's clock too (QPC)
 
   // driver
   bool have_status = false;  // the driver's shared memory is there
@@ -83,6 +93,7 @@ struct Model {
   QlhsStatus st{};
   bool have_extra = false;   // the LighthouseSync part of it (an upstream driver hasn't got it)
   LhsExtra ex{};
+  CameraDots cams;
 
   // SteamVR
   bool vr = false;

@@ -148,6 +148,8 @@ class Optics {
   bool Ray(int cam, double x, double y, V3 &o, V3 &d) const;  // device frame
   bool Pose(int cam, M3 &R, V3 &t) const;                     // device <- camera
   bool InImage(int cam, V3 dc, double margin) const;          // a camera-frame direction lands on the image
+  bool Pixel(int cam, V3 dc, double &x, double &y) const;     // LighthouseSync: ... and where; false off the image
+  bool Size(int cam, int &w, int &h) const;                   // LighthouseSync: the image's
   bool Used(int cam) const { return cam >= 0 && cam < kMaxCam && cams_[cam].valid && cams_[cam].use; }  // sightings count
   std::string Unused() const;  // "0, 1": the calibrated cameras left out, "" for none
   const std::string &device() const { return device_; }       // "Seacliff" (Quest Pro), "Eureka" (Quest 3), ...
@@ -526,6 +528,21 @@ class Sync {
   struct Spots { long frames = 0, seen = 0, used = 0, still = 0, fast = 0, big = 0, other = 0, dim = 0; };
   Spots spots() { std::lock_guard<std::mutex> g(net_); return spots_; }
   static std::string Describe(const Spots &from, const Spots &to);
+  // LighthouseSync: for the dashboard's camera view (lhs_driver.cpp). A camera frame's spots and the head pose they were
+  // seen from, as Use takes them: called from OnLine's thread under net_, so it mustn't call back into Sync. Set before
+  // the headset link starts; the tools leave it empty
+  struct DotFrame {
+    double pc;  // when it came in
+    int cam;
+    M3 R; V3 p;  // headset space <- head
+    const Optics *optics;
+    double dot_size;  // Solver::dot_size
+    std::vector<std::array<int, 4>> dots;  // x10 y10 npx peak
+  };
+  std::function<void(const DotFrame &)> on_dots;
+  // LighthouseSync: the base stations, and where the alignment puts them (headset space) and the way they face; P and Z
+  // are empty without one. Tick's thread
+  void PlacedStations(std::vector<std::string> &keys, std::vector<V3> &P, std::vector<V3> &Z) const;
   void StationsForDump(std::vector<std::string> &keys, std::vector<V3> &S) const {  // tools
     std::vector<V3> Z;
     solver_.Stations(keys, S, Z);

@@ -71,16 +71,74 @@ Model Sample(const char *kind) {
   x.ncam = 4;
   for (int i = 0; i < 4; i++) {
     LhsCam &c = x.cam[i];
-    c.id = i; c.w = 1280; c.h = 960; c.used = i < 2 ? 1 : 0; c.last = 499.98; c.fps = 60;
-    c.blob_rate = i < 2 ? 18 + i * 3 : 4; c.mean = 22 + i * 3;
-    int n = i < 2 ? 9 + i * 4 : 3;
-    c.nblobs = c.nb = n;
-    for (int k = 0; k < n; k++) {
-      float a = (float)k / n * 6.28f + i;
-      c.b[k].x10 = (int16_t)((640 + cosf(a * 1.7f) * 380 + k * 13) * 10);
-      c.b[k].y10 = (int16_t)((480 + sinf(a * 1.3f) * 300) * 10);
-      c.b[k].npx = (int16_t)(6 + (k * 7) % 30);
-      c.b[k].peak = (int16_t)(120 + (k * 37) % 135);
+    c.id = i; c.mean = 14 + i;
+    if (i < 2) { c.w = 1056; c.h = 1024; c.used = 0; continue; }  // the Frame's lower pair isn't read
+    c.w = 640; c.h = 480; c.used = 1; c.last = 499.98; c.fps = 30; c.blob_rate = 41 + i * 3;
+  }
+  // the labelled spots: the head turning slowly under two stations, a lamp, a small bulb and a dim reflection
+  LhsDotsHead &h = m.cams.head;
+  m.cams.have = true;
+  h.aligned = 1; h.nst = 2; h.ncam = 2;
+  Put(h.serial[0], sizeof h.serial[0], "LHB-1A2B3C4D");
+  Put(h.serial[1], sizeof h.serial[1], "LHB-5E6F7A8B");
+  struct Light { float az, el; int kind, station, npx, peak, every; };
+  const Light lights[] = {{-38, 22, LHS_DOT_STATION, 0, 9, 255, 2}, {84, 27, LHS_DOT_STATION, 1, 7, 214, 3},
+                          {-12, 44, LHS_DOT_LAMP, -1, 620, 255, 1}, {28, 12, LHS_DOT_LIGHT, -1, 14, 255, 1},
+                          {-70, 35, LHS_DOT_DIM, -1, 6, 96, 2},     {47, 50, LHS_DOT_DIM, -1, 5, 70, 3}};
+  h.st_az[0] = -38; h.st_el[0] = 22; h.st_az[1] = 84; h.st_el[1] = 27;
+  // a camera of 250 px/rad looking 35 degrees to its side and 30 up, as an angle from its middle
+  auto pixel = [](int cam, float head, float az, float el, float &px, float &py) {
+    const float mid = head + (cam == 2 ? -35.f : 35.f), r = 3.14159265f / 180.f;
+    float a = (az - mid) * r, e = el * r, e0 = 30 * r;
+    float vx = cosf(e) * sinf(a), vy = sinf(e) * cosf(e0) - cosf(e) * cosf(a) * sinf(e0),
+          vz = sinf(e) * sinf(e0) + cosf(e) * cosf(a) * cosf(e0);
+    float rr = sqrtf(vx * vx + vy * vy), th = atan2f(rr, vz);
+    float ux = rr > 0 ? vx / rr : 0, uy = rr > 0 ? -vy / rr : -1;
+    px = 320 + ux * th * 250; py = 240 + uy * th * 250;
+    if (px >= 0 && py >= 0 && px < 640 && py < 480) return true;
+    px = ux; py = uy;
+    return false;
+  };
+  const int kShots = 600;  // 20 s at 30 a second
+  uint32_t rnd = 7;
+  auto noise = [&] { rnd = rnd * 1664525u + 1013904223u; return (float)((rnd >> 16) % 2001) / 1000.f - 1.f; };
+  auto spread = [&] { return (noise() + noise() + noise()) * 0.6f; };  // most of it near 0
+  for (int f = 0; f <= kShots; f++) {
+    const double t = m.now - 0.01 - (kShots - f) / 30.0;
+    const float head = 6 - (kShots - f) * 0.35f;
+    for (int cam = 2; cam < 4; cam++)
+      for (int k = 0; k < 6; k++) {
+        const Light &l = lights[k];
+        float px, py;
+        if ((f + k) % l.every || !pixel(cam, head, l.az, l.el, px, py)) continue;
+        LhsDot o{};
+        o.t = t; o.cam = (int8_t)cam; o.kind = (int8_t)l.kind; o.station = (int8_t)l.station; o.aimed = 1;
+        o.x10 = (int16_t)((px + noise() * 0.6f) * 10); o.y10 = (int16_t)((py + noise() * 0.6f) * 10);
+        o.npx = (int16_t)(l.npx + (int)(noise() * 2)); o.peak = (int16_t)l.peak;
+        o.dx = l.station < 0 ? 0 : 0.04f + spread() * 0.14f; o.dy = l.station < 0 ? 0 : -0.03f + spread() * 0.12f;
+        o.az = l.az + noise() * 0.2f; o.el = l.el + noise() * 0.2f;
+        m.cams.dots.push_back(o);
+        if (f == kShots) {
+          LhsCam &c = x.cam[cam];
+          c.b[c.nb] = LhsBlob{o.x10, o.y10, o.npx, o.peak};
+          c.nblobs = ++c.nb;
+        }
+      }
+  }
+  h.head_az = 6; h.head_el = 4;
+  for (int i = 0; i < 2; i++) {
+    LhsCamView &c = h.cam[i];
+    c.id = 2 + i; c.t = m.now - 0.01; c.nedge = LHS_DOTS_EDGE;
+    for (int k = 0; k < 2; k++) c.st[k].in_view = pixel(c.id, 6, h.st_az[k], h.st_el[k], c.st[k].x, c.st[k].y);
+    for (int k = 0; k < LHS_DOTS_EDGE; k++) {
+      const int side = LHS_DOTS_EDGE / 4, s4 = k / side;
+      const float g = (float)(k % side) / side, r = 3.14159265f / 180.f;
+      const float cx[5] = {-320, 320, 320, -320, -320}, cy[5] = {-240, -240, 240, 240, -240};
+      float ex = cx[s4] + (cx[s4 + 1] - cx[s4]) * g, ey = cy[s4] + (cy[s4 + 1] - cy[s4]) * g;
+      float th = sqrtf(ex * ex + ey * ey), a = th / 250, vx = ex / th * sinf(a), vy = -ey / th * sinf(a), vz = cosf(a);
+      float e0 = 30 * r, y = vy * cosf(e0) + vz * sinf(e0), z = vz * cosf(e0) - vy * sinf(e0);
+      c.edge[k][0] = 6 + (i ? 35.f : -35.f) + atan2f(vx, z) / r;
+      c.edge[k][1] = atan2f(y, sqrtf(vx * vx + z * z)) / r;
     }
   }
   x.gravity = 1; x.steady = 1; x.any_hmd = 0; x.record = 0;
@@ -129,13 +187,19 @@ Model Sample(const char *kind) {
   if (!strcmp(kind, "acquiring")) {
     s.state = QLHS_ACQUIRING; s.locked = 0; s.med_deg = -1; s.nfit = 0; s.yaw_deg = 0; s.locked_for = -1;
     s.st[1].last_seen = -1; s.st[1].support = 0; s.expo_learned = 0;
+    m.cams.head.aligned = 0;
+    for (LhsDot &o : m.cams.dots)
+      if (o.kind == LHS_DOT_STATION) o.kind = LHS_DOT_LIGHT, o.station = -1;
     m.upd.state = kUpdCurrent;
   } else if (!strcmp(kind, "searching")) {
     s.state = QLHS_SEARCHING; s.headset_addr[0] = 0; s.cam_fps = 0; s.rtt_ms = 0; s.locked = 0; s.nfit = 0;
     s.med_deg = -1; s.yaw_deg = 0; s.locked_for = -1; x.module_version[0] = 0; x.ncam = 0;
+    m.cams = CameraDots();
     m.upd.state = kUpdIdle;
   } else if (!strcmp(kind, "stale")) {
     m.stale = true;
+  } else if (!strcmp(kind, "olddriver")) {  // a driver from before the labelled spots
+    m.cams = CameraDots();
   } else if (!strcmp(kind, "headset")) {
     m.panel.connected = true;
     m.panel.version = "v1.26.3";
@@ -232,11 +296,12 @@ int RunPreview(const char *dir, const char *kind, int w, int h, float scale) {
   NoActions acts;
   swr::Image img;
   img.Resize(w, h);
-  static const char *names[] = {"overview", "stations", "tracking", "settings", "updates", "cameras", "diagnostics", "log"};
+  static const char *names[] = {"overview", "stations", "tracking", "settings", "updates", "cameras", "diagnostics", "log", "cameras-around"};
   int fails = 0;
-  for (int p = 0; p < ui::kPageCount; p++) {
+  for (int p = 0; p <= ui::kPageCount; p++) {
     ui::View v;
-    v.page = p;
+    v.page = p < ui::kPageCount ? p : ui::kCameras;
+    v.cam_view = p == ui::kPageCount;
     for (int f = 0; f < 3; f++) {
       ui::AtlasNewFrame(atlas);
       ImGui::NewFrame();

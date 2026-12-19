@@ -12,7 +12,9 @@ What the fork adds:
 - **A dashboard** that opens as a window on the desktop and as a page in the
   SteamVR dashboard: the headset connection, every base station (signal, power,
   which cameras see it), the alignment, settings, and developer pages for the
-  cameras and the driver's log.
+  driver's log and for what the cameras see: each light spot, what the driver
+  takes it for, and where the base stations should be. Camera images never leave
+  the headset.
 - **A page in the Steam Frame's own SteamVR dashboard**, which shows the PC's
   dashboard while you're in the headset, and the headset's own status and
   updates when the PC isn't connected.

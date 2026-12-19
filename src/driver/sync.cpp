@@ -271,6 +271,23 @@ bool Optics::InImage(int cam, V3 dc, double margin) const {
   return x >= margin && y >= margin && x <= c.w - margin && y <= c.h - margin;
 }
 
+bool Optics::Pixel(int cam, V3 dc, double &x, double &y) const {
+  if (!InImage(cam, dc, 0)) return false;
+  const CamCal &c = cams_[cam];
+  double u, v;
+  c.Dist(dc.x / dc.z, dc.y / dc.z, u, v);
+  x = c.cx + c.f * u / c.ir;
+  y = c.cy + c.fy * v / c.ir;
+  return true;
+}
+
+bool Optics::Size(int cam, int &w, int &h) const {
+  if (cam < 0 || cam >= kMaxCam || !cams_[cam].valid) return false;
+  w = cams_[cam].w;
+  h = cams_[cam].h;
+  return true;
+}
+
 // ================================================================ frame grid, clock
 static double PyMod(double a, double m) {
   double r = std::fmod(a, m);
@@ -3157,6 +3174,11 @@ void Sync::Use(const Shot &f) {
   M3 R; V3 p;
   double w;
   if (!poses_.At(t, R, p) || !poses_.Speed(t, w)) { spots_.other += nb; return; }
+  if (on_dots) {
+    DotFrame s{f.pc, cam, R, p, &optics_, solver_.dot_size(), {}};
+    for (const Spot &b : bl) s.dots.push_back({b.x10, b.y10, b.npx, b.peak});
+    on_dots(s);
+  }
   bool still = poses_.Still(t);
   {  // while SteamVR's headset stands still, do the lamps and windows the cameras see stand still too?
     std::vector<std::pair<double, double>> big;
@@ -3198,6 +3220,14 @@ void Sync::Use(const Shot &f) {
     if (bright || solver_.starved()) spots_.used++;
     else spots_.dim++;
   }
+}
+
+void Sync::PlacedStations(std::vector<std::string> &keys, std::vector<V3> &P, std::vector<V3> &Z) const {
+  std::vector<V3> S, Zs;
+  solver_.Stations(keys, S, Zs);
+  P.clear();
+  Z.clear();
+  if (solver_.has_x()) Solver::Predict(solver_.x(), S, Zs, P, Z);
 }
 
 std::string Sync::Describe(const Spots &a, const Spots &b) {
