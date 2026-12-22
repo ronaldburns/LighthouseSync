@@ -1,0 +1,59 @@
+name: Something doesn't work
+description: Tracking, the dashboard, installing or updating
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have a look at [troubleshooting](https://github.com/ronaldburns/LighthouseSync/blob/master/docs/troubleshooting.md) first. It may be quicker.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: LighthouseSync version
+      description: At the top left of the dashboard.
+      placeholder: 1.28.3
+    validations:
+      required: true
+  - type: dropdown
+    id: headset
+    attributes:
+      label: Headset
+      options:
+        - Steam Frame
+        - Quest 3
+        - Quest 3S
+        - Quest Pro
+        - Another one
+    validations:
+      required: true
+  - type: input
+    id: setup
+    attributes:
+      label: Base stations, trackers and streaming app
+      placeholder: Three 2.0 base stations, two Vive trackers, Steam Link
+  - type: dropdown
+    id: driver
+    attributes:
+      label: Lighthouse driver
+      description: The Devices page says which one is running.
+      options:
+        - SteamVR's own
+        - OpenHouse
+        - Not sure
+  - type: input
+    id: status
+    attributes:
+      label: What the Overview page says
+      placeholder: Finding the base stations
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: Turn on Developer pages in Settings, then use "Copy all" on the Log page. It has your devices' serial numbers and your headset's network address in it, so take those out if you'd rather not share them.
+      render: text

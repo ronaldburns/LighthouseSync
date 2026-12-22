@@ -74,59 +74,10 @@ jobs:
           name: release
           path: release
 
-      # Commit subjects go in a code block so mentions and issue numbers in them (upstream's too) don't link or notify
-      # anyone. The notes are also the Quest module's changelog in Magisk, so SHA256SUMS is written again after
+      # The notes are also the Quest module's changelog in Magisk, so SHA256SUMS is written again after
       - name: Write the release notes
         run: |
-          base=${VERSION%.*}
-          latest="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/latest/download"
-          previous=$(git tag -l 'v[0-9]*' --merged HEAD --sort=-v:refname | head -n 1)
-          # This version's part of CHANGELOG.md goes first: the dashboard and Magisk show the notes from the top. Without
-          # one, the commits further down have to do
-          new=$(awk -v v="$VERSION" '/^## /{ on = $2 == v; next } on' CHANGELOG.md)
-          {
-            if [ -n "$new" ]; then
-              echo "## What's new"
-              printf '%s\n\n' "$new"
-              echo "Everything before this version is in the [changelog]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/v$VERSION/CHANGELOG.md)."
-              echo
-              echo "### About this release"
-              echo
-            fi
-            echo "LighthouseSync $VERSION, built from [\`${GITHUB_SHA::7}\`]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA) on [QuestLHSync](https://github.com/CreoleVR/QuestLHSync) $base. LighthouseSync is a fork of QuestLHSync with its own dashboard, installers and updates, and CreoleVR doesn't support it."
-            echo
-            echo "### Install or update"
-            echo
-            echo "**PC (SteamVR):** run this in PowerShell. When SteamVR is running, the new version loads the next time it starts. After that, the dashboard's Updates page offers new versions."
-            echo
-            echo '```powershell'
-            echo "irm $latest/install.ps1 | iex"
-            echo '```'
-            echo
-            echo "**Steam Frame:** run this in a terminal in desktop mode, or over ssh. It restarts SteamVR on the headset. After that the headset downloads new versions in the background and installs them the next time it starts."
-            echo
-            echo '```sh'
-            echo "curl -fsSL $latest/install-frame.sh | bash"
-            echo '```'
-            echo
-            echo "**Quest (rooted, with Magisk):** install \`LighthouseSync-quest-module-$VERSION.zip\` from Magisk's Modules page. Magisk offers new versions after that."
-            echo
-            echo "### Checking the files"
-            echo
-            echo "\`SHA256SUMS\` has every file's SHA-256, and the installers and the dashboard check their downloads against it. Every file also has a build provenance attestation, which proves this repository's Release workflow built it: \`gh attestation verify <file> --repo $GITHUB_REPOSITORY\`."
-            if [ "$SIGNED" = true ]; then
-              echo
-              echo "The driver and the dashboard are code signed."
-            fi
-            if [ -n "$previous" ]; then
-              echo
-              echo "### Changes since $previous"
-              echo
-              echo '````'
-              git log --no-merges --format='%h %s' "$previous..HEAD"
-              echo '````'
-            fi
-          } > notes.md
+          bash lhs/release_notes.sh > notes.md
           cp notes.md release/changelog.md
           cd release
           rm SHA256SUMS

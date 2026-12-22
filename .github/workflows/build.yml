@@ -27,7 +27,7 @@ jobs:
       # Read by lhs/stamp.py's builds, magisk/build_module.py and lhs/package.py. Empty for development builds
       LHS_VERSION: ${{ inputs.version }}
       LHS_REPO: ${{ inputs.version && github.repository || '' }}
-      # Azure Artifact Signing signs release builds when this repository has the secrets (see .github/README.md)
+      # Azure Artifact Signing signs release builds when this repository has the secrets (see docs/development.md)
       SIGNING_ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
     steps:
       - name: Checkout code

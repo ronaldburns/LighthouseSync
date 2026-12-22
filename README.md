@@ -1,3 +1,5 @@
+> This is QuestLHSync's own README, kept as it is upstream. LighthouseSync's is [here](.github/README.md).
+
 # QuestLHSync
 
 Lighthouse trackers, controllers and base stations aligned to a Quest's or a

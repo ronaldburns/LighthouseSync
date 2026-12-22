@@ -1436,11 +1436,14 @@ void PageSettings(Model &m, View &v, Actions &a) {
 
 // ---------------------------------------------------------------- updates
 
-// release notes, as plain text: no markdown marks, only a link's text, and nothing from the install steps on
+// release notes, as plain text: no markdown marks, only a link's text, and only the short version at their start
+// (lhs/release_notes.sh)
 std::string Plain(std::string md, size_t max) {
-  if (const std::string h = "## What's new\n"; md.compare(0, h.size(), h) == 0) md.erase(0, h.size());  // the card says so
+  for (const std::string h : {"## What's new\n", "## TLDR\n"})  // the card says so
+    if (md.compare(0, h.size(), h) == 0) md.erase(0, h.size());
   md.erase(0, md.find_first_not_of("\r\n"));
-  for (const char *end : {"\nEverything before this version", "\n### About this release", "\n### Install or update"})
+  for (const char *end : {"\n## In detail", "\n## Install or update", "\nEverything before this version", "\n### About this release",
+                          "\n### Install or update"})
     if (size_t at = md.find(end); at != std::string::npos && at > 0) md.resize(at);
   for (size_t a = 0; (a = md.find('[', a)) != std::string::npos; a++) {
     size_t m = md.find("](", a), z = m == std::string::npos ? m : md.find(')', m);
@@ -1468,6 +1471,11 @@ std::string Plain(std::string md, size_t max) {
   while (!out.empty() && (out.back() == '\n' || out.back() == ' ')) out.pop_back();
   if (out.size() > max) out = out.substr(0, max) + "\xE2\x80\xA6";
   return out;
+}
+
+// a tag to put in a link
+bool PlainTag(const std::string &t) {
+  return !t.empty() && std::all_of(t.begin(), t.end(), [](unsigned char c) { return isalnum(c) || c == '.' || c == '-' || c == '_'; });
 }
 
 // the headset's updater (lhs/install-frame.sh's timer), through its panel
@@ -1554,6 +1562,11 @@ void PageUpdates(Model &m, View &v, Actions &a) {
     Text(F("What's new in %s", u.latest.c_str()).c_str(), col::text, g_fonts.medium, kBody);
     Gap(2);
     Wrapped(Plain(u.notes, 6000).c_str(), col::dim, kBody);
+    if (PlainTag(u.latest)) {
+      Gap(6);
+      if (Button("Read the full release notes")) a.OpenUrl(F("https://github.com/%s/releases/tag/%s", m.prefs.repo.c_str(), u.latest.c_str()));
+      if (v.vr) Text("Opens in the browser on your PC's desktop.", col::faint, g_fonts.body, kSmall + 0.5f);
+    }
   }
   CardEnd();
 

@@ -2,28 +2,16 @@
 
 What LighthouseSync changed, newest first. The first two numbers of a version are the QuestLHSync version it's built on, so 1.28.3 is QuestLHSync 1.28 with LighthouseSync's own changes. QuestLHSync's changes are in [its releases](https://github.com/CreoleVR/QuestLHSync/releases).
 
-## 1.28.3
+## 1.28.3 (2026-12-22)
 
-**New**
+- **Trackers stay put.** SteamVR corrects its base stations' places while you play, and every tracker used to jump with them for up to a second. That's now corrected in about 2 ms.
+- **A new Devices page.** Battery, dongle, firmware and every tracking dropout of each tracker and controller, and which base stations are used, or why not.
+- **OpenHouse works.** That's the open replacement for SteamVR's lighthouse driver, which runs several trackers from one dongle.
+- **Better on a Steam Frame.** The alignment survives a jump of the headset's own tracking, lamps are left out more reliably, and there's a warning about a SteamOS problem with color cameras.
+- **Updates from any fork you choose,** with a way back.
+- **New docs:** a guide, troubleshooting, how it works, and measurements.
 
-- **Trackers no longer hop when SteamVR moves a base station.** SteamVR corrects its base stations' places now and then, and every tracker jumps with them: 11 cm in one recording, for up to a second. That's now corrected within a few milliseconds.
-- **The alignment survives a jump of the headset's own tracking (Steam Frame).** If the headset's space suddenly moves, the trackers move with it right away. The alignment used to start over, which could leave trackers off for 10 seconds or more. If the headset had only lost its place for a moment, LighthouseSync notices and leaves the alignment alone. Tested with jumps added to a real recording.
-- **Lamps are left out more reliably (Steam Frame, 2.0 base stations).** A base station is lit in only some of a camera's pictures. A light that's in nearly every one is a lamp or its reflection. In simulated rooms full of lamps, wrong alignments went from more than half of the runs to none.
-- **A Devices page.** Battery, dongle, firmware and the last five minutes of tracking for each tracker and controller, the status of each dongle, and whether each base station is used, or why not.
-- **OpenHouse works.** LighthouseSync notices by itself whether SteamVR's own lighthouse driver or OpenHouse is running. With OpenHouse it also shows signal, lost reports, repeaters and more than one dongle. Based on YusufOzmen01's work.
-- **1.0 and 2.0 base stations in one room, with OpenHouse.** Tested with simulated rooms so far, not with real hardware.
-- **A warning about a SteamOS problem.** With color cameras plugged into a Steam Frame, some SteamOS versions send one upper camera's picture twice. LighthouseSync notices, leaves the copy out and tells you how to get the other camera back.
-- **Follow somebody's fork.** Changing the update source on the Updates page now offers that repository's latest release whatever its number, says what that means for your PC, and has a button to go back. The headset's source is shown too.
-
-**Fixed**
-
-- Installing a build from another repository no longer leaves the PC following the old one.
-- Checking for updates after installing one still says that SteamVR has to restart.
-
-**Behind the scenes**
-
-- Every download includes the full license texts of everything it uses.
-- Release builds restore no caches, and every build step's version is fixed, so nothing left over from another build can end up in a release.
+Everything in detail: [release notes for 1.28.3](docs/releases/1.28.3.md).
 
 ## 1.28.2 (2026-12-19)
 
