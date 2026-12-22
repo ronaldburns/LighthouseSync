@@ -33,18 +33,22 @@ bool ParseDongleId(const std::string &id, UsbDongle &d) {
 bool ReadUsbDongles(std::vector<UsbDongle> &out) {
   out.clear();
   const ULONG flags = CM_GETIDLIST_FILTER_ENUMERATOR | CM_GETIDLIST_FILTER_PRESENT;
-  std::vector<char> b;
+  // the wide version: the other one also converts whatever is in memory behind the list, and with UTF-8 as the system's
+  // code page that can take more room than there is, however much there is
+  std::vector<wchar_t> b;
   CONFIGRET r = CR_BUFFER_SMALL;
   for (int i = 0; i < 4 && r == CR_BUFFER_SMALL; i++) {  // something may be plugged in between the two calls
     ULONG n = 0;
-    if (CM_Get_Device_ID_List_SizeA(&n, "USB", flags) != CR_SUCCESS) return false;
+    if (CM_Get_Device_ID_List_SizeW(&n, L"USB", flags) != CR_SUCCESS) return false;
     b.assign((size_t)n + 256, 0);
-    r = CM_Get_Device_ID_ListA("USB", b.data(), (ULONG)b.size() - 2, flags);
+    r = CM_Get_Device_ID_ListW(L"USB", b.data(), (ULONG)b.size() - 2, flags);
   }
   if (r != CR_SUCCESS) return false;
-  for (const char *p = b.data(); *p; p += strlen(p) + 1) {
+  for (const wchar_t *p = b.data(); *p; p += wcslen(p) + 1) {
+    std::string id;
+    for (const wchar_t *c = p; *c; c++) id += *c < 128 ? (char)*c : '?';  // a dongle's is plain letters and digits
     UsbDongle d;
-    if (ParseDongleId(p, d) && out.size() < 32) out.push_back(d);
+    if (ParseDongleId(id, d) && out.size() < 32) out.push_back(d);
   }
   std::sort(out.begin(), out.end(), [](const UsbDongle &x, const UsbDongle &y) { return x.serial < y.serial; });
   return true;
