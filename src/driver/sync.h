@@ -99,6 +99,12 @@ constexpr int kLevelMemory = 60;
 // unless SteamVR re-solves its base stations under the frame and the level moves with them: a reading this far (deg)
 // from the mean is no scatter, and the mean starts over from it
 constexpr double kLevelJump = 0.6;
+// A good reading has sightings from kLevelSeconds seconds (1 s or more apart): it's within 0.35 deg. A rough one, of
+// fewer, is off by up to 1.1 deg, and there's one each time the headset's tracking slips and the alignment starts over
+// with the last 4 s. That's more than kLevelJump, so it used to pass for a level that moved. Only one kLevelRough off
+// says so (measured on two walks with a tracker on the headset)
+constexpr int kLevelSeconds = 30;
+constexpr double kLevelRough = 1.2;  // deg
 // channel check (Solver::CheckIdentity): every kIdEvery s, and at the step after a new alignment. The stations are
 // mixed up when their sightings follow each other's rotor periods better than their own by kSwapGain in all; a place's
 // sightings name a rotor when they follow it by kNamed more than any other; and the alignment with the stations where
@@ -364,7 +370,8 @@ class Solver {
   // sightings pin it (COND_LEVEL, like COND_YAW) and at least LEVEL_STATIONS stations hold LEVEL_CELLS inlier cells
   static constexpr double SIG_LEVEL = 1.0 / kDeg, COND_LEVEL = 0.1 / kDeg, LEVEL_MED = 0.3;
   static constexpr int LEVEL_STATIONS = 3, LEVEL_CELLS = 3;
-  struct LevelR { X4 x{}; M3 tilt; int stations = 0; double med = 0; };  // tilt about the pivot, then x
+  // tilt about the pivot, then x; seconds: how many of the sightings that fit are 1 s or more apart
+  struct LevelR { X4 x{}; M3 tilt; int stations = 0, seconds = 0; double med = 0; };
   // a tilt about one horizontal axis (rad), how well its time slices agree on it (rad), the sightings' median error
   struct AxisR { double theta = 0, sd = 0, med = 0; int slices = 0; };
 

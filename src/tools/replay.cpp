@@ -6,6 +6,7 @@
 // --learn: round-trip-less logs still learn the timing (starting from --expo), to test the estimator.
 // --learn-grid: learn the cameras' frame period as for headsets other than the Quest Pro, to test that.
 // --channel SERIAL=N: a base station's channel, for older logs.
+// Without --expo the timing is the one the live driver had learned, if the recording says (its first "I timing" line).
 // --xf file: the transform applied to the lighthouse devices (raw -> Quest: pc_ns qw qx qy qz tx ty tz), every 0.25 s
 #include <chrono>
 #include <cstdio>
@@ -51,6 +52,14 @@ int main(int argc, char **argv) {
   cfg.learn_timing = learn;
   cfg.learn_grid = learn_grid;
   Sync sync(cfg, logfn);
+  if (expo < 0 && !learn) {
+    if (FILE *r = fopen(log.c_str(), "rb")) {
+      static char l[1 << 16];
+      while (expo < 0 && fgets(l, sizeof l, r))
+        if (const char *s = strstr(l, " I timing ")) sscanf(s + 10, "%lf", &expo);
+      fclose(r);
+    }
+  }
   if (expo >= 0) sync.ForceExpo(expo);
   sync.SetStreamer("replay");
   sync.SetChannels(chans);
@@ -64,6 +73,7 @@ int main(int argc, char **argv) {
   static char line[1 << 16];
   std::map<std::string, std::pair<V3, M3>> raw;
   double next_tick = 0, next_print = 0;
+  std::map<std::string, std::pair<V3, M3>> listed;  // the S lines of one moment: every base station SteamVR has then
   long nl = 0;
   auto wall = std::chrono::steady_clock::now();
   while (fgets(line, sizeof line, f)) {
@@ -76,6 +86,11 @@ int main(int argc, char **argv) {
     const char *rest = sp + 3;
     if (!t0) { t0 = pc; next_tick = pc; next_print = pc + 10; }
     tnow = pc;
+    if (kind != 'S' && !listed.empty()) {
+      raw.swap(listed);
+      listed.clear();
+      sync.SetStationsRaw(raw);
+    }
     nl++;
     if (kind == 'P') {
       int idx;
@@ -93,8 +108,7 @@ int main(int argc, char **argv) {
       int ch = 0;
       int got = sscanf(rest, "%63s %lf %lf %lf %lf %lf %lf %lf %d", serial, &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &ch);
       if (got >= 8) {
-        raw[serial] = {V3{v[0], v[1], v[2]}, ToM3(Quat{v[3], v[4], v[5], v[6]})};
-        sync.SetStationsRaw(raw);
+        listed[serial] = {V3{v[0], v[1], v[2]}, ToM3(Quat{v[3], v[4], v[5], v[6]})};
         if (got == 9 && ch > 0 && !chans.count(serial)) {  // recorded channels; --channel wins
           chans[serial] = ch;
           sync.SetChannels(chans);
