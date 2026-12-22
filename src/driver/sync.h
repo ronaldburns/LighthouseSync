@@ -591,7 +591,13 @@ class Sync {
   // the camera's spots count for the alignment (the Frame's lower pair: once Lights can tell the lamps in them apart)
   bool Reads(int cam) {
     std::lock_guard<std::mutex> g(net_);
-    return have_optics_ && (optics_.Up(cam) || (optics_.Low() >> cam & 1 && Filters()));
+    return have_optics_ && !copy_of_.count(cam) && (optics_.Up(cam) || (optics_.Low() >> cam & 1 && Filters()));
+  }
+  // the camera whose picture this one sends instead of its own, -1: none (Copies)
+  int CopyOf(int cam) {
+    std::lock_guard<std::mutex> g(net_);
+    auto c = copy_of_.find(cam);
+    return c == copy_of_.end() ? -1 : c->second;
   }
   static std::string Describe(const Spots &from, const Spots &to);
   // LighthouseSync: for the dashboard's camera view (lhs_driver.cpp). A camera frame's spots and the head pose they were
@@ -679,6 +685,17 @@ class Sync {
   struct Shot { double pc, t, hg, grid_pc; int cam; bool have_lag; std::vector<Spot> bl; };
   std::deque<Shot> waiting_;
   void Use(const Shot &f);  // under net_
+  // Two cameras sending one picture. SteamOS does it to the Frame's upper pair since 20261106 while the color cameras
+  // on its expansion port are plugged in: both then run through one receiver, which only camera 2 is wired to. The
+  // other's spots point where nothing is (its axis is 124 degrees off), so it's left out for as long as that lasts.
+  // Spots equal to a tenth of a pixel, in size and in brightness, in kCopies lit frames in a row are no coincidence
+  struct Newest { double hs = -1; std::vector<Spot> bl; };
+  std::map<int, Newest> newest_;                // under net_: each camera's newest short frame
+  std::map<std::pair<int, int>, int> alike_;    // under net_: lit frames in a row two cameras agreed (> 0) or not (< 0)
+  std::map<int, int> copy_of_;                  // under net_
+  static constexpr int kCopies = 6;
+  static constexpr double kSameTime = 0.004;    // s between two cameras' stamps of one exposure
+  bool Copies(int cam, double hs, const std::vector<Spot> &bl);  // under net_: this frame is another camera's
   double still_since_ = -1;
   bool frozen_said_ = false;
   double rate_t_ = 0, cam_fps_ = 0, spot_rate_ = 0, sight_rate_ = 0;

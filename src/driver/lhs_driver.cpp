@@ -42,7 +42,7 @@ struct Cam {
   double fps = 0, blob_rate = 0;
 };
 std::map<int, Cam> g_cams;
-std::string g_module, g_heartbeat, g_caminfo;
+std::string g_module, g_fw, g_heartbeat, g_caminfo;
 double g_heartbeat_t = -1;
 long g_lines = 0, g_lines_at = 0;
 double g_lps = 0, g_rate_t = 0;
@@ -378,6 +378,10 @@ void OnRoom(double now, const OpenhouseRoom::State &s, Sync &sync) {
   o.moves = (int64_t)s.moves;
   o.spot_unsettled = sync.spots().unsettled;
   o.spot_steady = sync.spots().steady;
+  {
+    std::lock_guard<std::mutex> g(g_m);
+    Copy(o.headset_fw, sizeof o.headset_fw, g_fw);
+  }
   if (s.room) {
     Copy(o.room, sizeof o.room, std::string(s.room->room, strnlen(s.room->room, sizeof s.room->room)));
     for (int i = 0; i < s.room->count && i < OPENHOUSE_ROOM_MAX_BASES && o.nst < LHS_ROOM_STATIONS; i++) {
@@ -421,6 +425,8 @@ void OnLine(double now, const std::string &line) {
     case 'I': OnInfo(line); break;
     case 'H':  // a new stream, maybe another headset
       g_module = Field(line, "module");
+      g_fw = Field(line, "fw");
+      std::replace(g_fw.begin(), g_fw.end(), '_', ' ');
       g_cams.clear();
       g_heartbeat.clear();
       g_caminfo.clear();
@@ -522,7 +528,8 @@ void Tick(double now, Sync &sync, const HeadsetLink &link, const std::function<v
     o.id = kv.first;
     o.w = c.w;
     o.h = c.h;
-    o.used = c.used < 0 ? -1 : sync.Reads(kv.first);
+    const int copy = sync.CopyOf(kv.first);
+    o.used = c.used < 0 ? -1 : copy >= 0 ? LHS_CAM_COPY + copy : sync.Reads(kv.first);
     o.last = c.last;
     o.fps = c.fps;
     o.blob_rate = c.blob_rate;

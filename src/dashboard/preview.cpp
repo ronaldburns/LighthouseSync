@@ -251,6 +251,11 @@ Model Sample(const char *kind) {
     m.upd.state = kUpdIdle;
   } else if (!strcmp(kind, "stale")) {
     m.stale = true;
+  } else if (!strcmp(kind, "copied")) {  // SteamOS sending one camera's picture for two
+    x.cam[3].used = LHS_CAM_COPY + 2;
+    Put(m.room.headset_fw, sizeof m.room.headset_fw, "SteamOS 20261201.6121205");
+    m.cams.head.ncam = 3;
+    m.upd.state = kUpdCurrent;
   } else if (!strcmp(kind, "olddriver")) {  // a driver from before the labelled spots and the Devices page
     m.cams = CameraDots();
     m.have_room = false;

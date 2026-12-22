@@ -350,6 +350,8 @@ void StationsCard(const Model &m) {
   if (s.nst > n) Text(F("and %d more", s.nst - n).c_str(), col::faint, g_fonts.body, kSmall);
 }
 
+bool CopiedCamera(const Model &m);
+
 void PageOverview(Model &m, View &v, Actions &a) {
   const QlhsStatus &s = m.st;
   StateLine sl = State(m);
@@ -411,6 +413,7 @@ void PageOverview(Model &m, View &v, Actions &a) {
     Notice("Some settings you changed take effect after SteamVR restarts.", col::warn);
     Gap(4);
   }
+  if (CopiedCamera(m)) Gap(4);
 
   float gap = S(16), cw = IM_TRUNC((W - gap * 2) / 3);
   CardsBegin();
@@ -1725,11 +1728,28 @@ const LhsCamView *WatchedCam(const Model &m, int id) {
   return nullptr;
 }
 
+// SteamOS sending one camera's picture for two (Sync::Copies)
+bool CopiedCamera(const Model &m) {
+  for (int i = 0; m.have_extra && !m.stale && i < m.ex.ncam && i < LHS_MAX_CAM; i++) {
+    const LhsCam &c = m.ex.cam[i];
+    if (c.used < LHS_CAM_COPY || m.ex.updated - c.last > 5) continue;
+    const char *os = m.have_room && !strncmp(m.room.headset_fw, "SteamOS", 7) ? m.room.headset_fw : "SteamOS";
+    Notice(F("Cameras %d and %d on the headset are sending the same picture, so camera %d is left out. %s does this while color "
+             "cameras are plugged into the headset. Unplugging them brings camera %d back. A newer SteamOS may fix it.",
+             c.used - LHS_CAM_COPY, c.id, c.id, os, c.id).c_str(),
+           col::warn);
+    return true;
+  }
+  return false;
+}
+
 void CameraCard(const Model &m, const LhsCam &c, float w) {
   CardBegin(w);
   CardTitle(F("Camera %d", c.id).c_str(), c.w > 0 ? F("%d x %d", c.w, c.h).c_str() : "Size not known yet");
-  const char *use = c.used == 1 ? "Used for the alignment" : c.used == 0 ? "Left out of the alignment" : "Use not known yet";
-  Text(use, c.used == 1 ? col::good : col::dim, g_fonts.body, kSmall + 0.5f);
+  const bool copy = c.used >= LHS_CAM_COPY;
+  const std::string use = copy ? F("Left out: it sends camera %d's picture", c.used - LHS_CAM_COPY)
+                          : c.used == 1 ? "Used for the alignment" : c.used == 0 ? "Left out of the alignment" : "Use not known yet";
+  Text(use.c_str(), copy ? col::warn : c.used == 1 ? col::good : col::dim, g_fonts.body, kSmall + 0.5f);
   Gap(4);
   float iw = InnerWidth();
   float aspect = c.w > 0 && c.h > 0 ? (float)c.h / c.w : 0.75f;
@@ -1981,6 +2001,7 @@ void PageCameras(Model &m, View &v, Actions &) {
     Notice("No camera data yet. It comes in while the headset is connected and tracking.", col::accent);
     return;
   }
+  if (CopiedCamera(m)) Gap(8);
   DotLegend(m.cams.have && m.cams.head.aligned);
   Gap(8);
   if (!m.cams.have) {

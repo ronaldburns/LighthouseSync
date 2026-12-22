@@ -3040,6 +3040,35 @@ void Sync::HeadsetReset() {
   grid_logged_.clear();
   waiting_.clear();
   lights_.Clear();
+  newest_.clear();
+  alike_.clear();
+  copy_of_.clear();
+}
+
+bool Sync::Copies(int cam, double hs, const std::vector<Spot> &bl) {
+  Newest &mine = newest_[cam];
+  mine.hs = hs;
+  mine.bl = bl;
+  for (auto &kv : newest_) {
+    if (kv.first == cam || std::fabs(kv.second.hs - hs) > kSameTime) continue;
+    const std::vector<Spot> &o = kv.second.bl;
+    if (o.empty() && bl.empty()) continue;  // dark: says nothing
+    bool same = o.size() == bl.size();
+    for (size_t i = 0; same && i < bl.size(); i++)
+      same = o[i].x10 == bl[i].x10 && o[i].y10 == bl[i].y10 && o[i].npx == bl[i].npx && o[i].peak == bl[i].peak;
+    const int a = std::min(cam, kv.first), b = std::max(cam, kv.first);
+    int &n = alike_[{a, b}];
+    n = same ? std::max(n, 0) + 1 : std::min(n, 0) - 1;
+    auto c = copy_of_.find(b);
+    if (n == kCopies && c == copy_of_.end()) {
+      copy_of_[b] = a;
+      log_(Fmt("cameras %d and %d send the same picture: camera %d is left out until they differ", a, b, b));
+    } else if (n == -kCopies && c != copy_of_.end() && c->second == a) {
+      copy_of_.erase(c);
+      log_(Fmt("cameras %d and %d send different pictures again: camera %d counts", a, b, b));
+    }
+  }
+  return copy_of_.count(cam) > 0;
 }
 
 void Sync::SetStreamer(const std::string &system) {
@@ -3317,6 +3346,7 @@ void Sync::OnLine(double pc, const char *line) {
     }
   }
   nb = (int)bl.size();
+  if (Copies(cam, hs, bl)) return;
   spots_.frames++;
   spots_.seen += nb;
   if (!have_optics_) { spots_.other += nb; return; }

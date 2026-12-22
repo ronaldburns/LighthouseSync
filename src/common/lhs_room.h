@@ -40,5 +40,6 @@ struct LhsRoom {
   int64_t spot_unsettled;  // bright spots left out while the room settled (Sync::Spots)
   int64_t spot_steady;     // ... and lit too steadily for a 2.0 base station: lamps, glints, LEDs
   LhsRoomStation st[LHS_ROOM_STATIONS];
+  char headset_fw[64];     // the headset's system version, from lhsyncd's hello; "" before one
 };
 #pragma pack(pop)

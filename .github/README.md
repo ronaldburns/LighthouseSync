@@ -97,6 +97,11 @@ told apart by where it is, once the alignment is found. The lower cameras count
 only when a 2.0 base station's channel is known: 1.0 base stations flash too
 evenly to tell from lamps this way.
 
+With color cameras plugged into a Steam Frame, some SteamOS versions send the same
+picture for both upper cameras (seen on 20261106 and 20261201, not on 20261022).
+LighthouseSync notices, leaves the copy out and says so on the Overview page.
+Unplugging the color cameras brings the other camera back.
+
 Camera images never leave the headset. Only the spots' positions, size and
 brightness do. This page and two more, Diagnostics and Log, show up after
 turning on **Developer pages** in Settings.

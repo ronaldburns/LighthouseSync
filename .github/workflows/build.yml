@@ -68,7 +68,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force build\preview | Out-Null
-          foreach ($kind in 'locked', 'acquiring', 'searching', 'headset', 'olddriver', 'openhouse', 'openhouse-settling') {
+          foreach ($kind in 'locked', 'acquiring', 'searching', 'headset', 'olddriver', 'copied', 'openhouse', 'openhouse-settling') {
             $p = Start-Process driver\questlhsync\bin\win64\QuestLHSync.exe -ArgumentList '--preview', 'build\preview', $kind -Wait -PassThru
             if ($p.ExitCode -ne 0) { throw "--preview $kind exited with $($p.ExitCode)" }
           }

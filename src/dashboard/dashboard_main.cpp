@@ -4,7 +4,7 @@
 // The pages are ui.cpp's, drawn by Dear ImGui into pixels on the CPU (swr.cpp): one ImGui context for the window and one
 // for the SteamVR page, sharing the fonts. The Steam Frame's panel draws its own page; panel_link.h only hears its
 // updater.
-//   QuestLHSync.exe --preview <dir> [locked|acquiring|searching|stale|headset|openhouse] [width height scale]   sample pages
+//   QuestLHSync.exe --preview <dir> [locked|acquiring|searching|stale|copied|headset|openhouse] [width height scale]   sample pages
 //   QuestLHSync.exe --icon <file.png> [size]                     the icon (lhs/make_icon.py makes lhs/icon.ico)
 //   QuestLHSync.exe --selftest <file.txt>     checks what it can without showing anything or touching SteamVR
 #include <windows.h>
