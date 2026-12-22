@@ -8,6 +8,8 @@ What LighthouseSync changed, newest first. The first two numbers of a version ar
 - **OpenHouse is tested on real hardware,** with one dongle, 2.0 base stations and a Steam Frame. The trackers line up about as well as with SteamVR's own driver.
 - **Corrected accuracy numbers.** The ones published with 1.28.3 were calculated with the wrong camera timing. [How it works](docs/how-it-works.md#how-well-it-works) has the right ones.
 
+Everything in detail: [release notes for 1.28.4](docs/releases/1.28.4.md).
+
 ## 1.28.3 (2026-12-22)
 
 - **Trackers stay put.** SteamVR corrects its base stations' places while you play, and every tracker used to jump with them for up to a second. That's now corrected in about 2 ms.

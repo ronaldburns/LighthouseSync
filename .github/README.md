@@ -22,7 +22,7 @@ automatic updates.
 **[Questions](#questions)** ·
 **[Guide](../docs/guide.md)** ·
 **[Troubleshooting](../docs/troubleshooting.md)** ·
-**[What's new in 1.28.3](../docs/releases/1.28.3.md)**
+**[What's new in 1.28.4](../docs/releases/1.28.4.md)**
 
 ## What it does
 
@@ -213,7 +213,7 @@ Overview page. See [troubleshooting](../docs/troubleshooting.md#color-cameras-on
 | [Report a problem or an idea](https://github.com/ronaldburns/LighthouseSync/issues/new/choose) | When troubleshooting didn't help, or something is missing |
 | [OpenHouse](../docs/openhouse.md) | Several trackers on one dongle, and mixed base stations |
 | [How it works](../docs/how-it-works.md) | The method, the measurements and the limits |
-| [Release notes](../docs/releases/1.28.3.md) and [changelog](../CHANGELOG.md) | What changed in each version |
+| [Release notes](../docs/releases/1.28.4.md) and [changelog](../CHANGELOG.md) | What changed in each version |
 | [Security and privacy](SECURITY.md) | What it sends, who can connect, and checking downloads |
 | [Contributing](CONTRIBUTING.md) and [development](../docs/development.md) | Building it, how releases are made, and making your own fork |
 
