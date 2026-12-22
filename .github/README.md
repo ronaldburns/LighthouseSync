@@ -32,11 +32,11 @@ Compared with QuestLHSync 1.28:
 | **Low base stations on a Steam Frame** | Only its two upper cameras are used | All four are, so base stations on the floor or a shelf count too |
 | **Lamps and glints** | Told apart by size and brightness | Told apart by rhythm as well: a 2.0 base station blinks, a lamp doesn't |
 | **Base station power** | No | Wake, standby and sleep for 2.0 base stations, by hand or with SteamVR |
-| **[OpenHouse](#openhouse)** | Not in a release yet | Works with it or with SteamVR's own driver |
+| **[OpenHouse](#openhouse)** | Dedicated support is in an [open pull request](https://github.com/CreoleVR/QuestLHSync/pull/83) | Works with it or with SteamVR's own driver |
 | **Settings** | Edited in SteamVR's settings file | Changed in the dashboard |
 | **On the Steam Frame** | No page | [A page of its own](#the-steam-frames-page) in the headset's SteamVR dashboard |
 | **Installing** | An installer for each device, or by hand | One line for the PC, one for the Steam Frame |
-| **Updating** | The PC's installer | The PC's dashboard, the Steam Frame by itself, and Magisk on a Quest |
+| **Updating** | The PC's installer offers new versions, and each headset is updated by hand | The PC's dashboard, the Steam Frame by itself, and Magisk on a Quest |
 
 It also has tracking fixes of its own:
 
@@ -216,9 +216,7 @@ lhsyncd.
 
 - **PC:** the dashboard looks for a new release when SteamVR starts and every
   6 hours, and the Updates page shows what's new and installs it. Nothing
-  installs until you choose to. The Updates page's **Update source** is the
-  repository releases come from, so a fork of LighthouseSync can follow its own
-  releases. Releases built by a fork's own workflow point at that fork already.
+  installs until you choose to.
 - **Steam Frame:** a systemd user timer looks for a new release every 6 hours,
   downloads it and checks it, and the new version installs the next time the
   headset starts, before its SteamVR does. The headset's
@@ -228,6 +226,23 @@ lhsyncd.
   and on. `systemctl --user list-timers lighthousesync-update.timer` shows the
   next check.
 - **Quest:** open Magisk, go to **Modules** and tap **Update** on LighthouseSync.
+
+### Following somebody's fork
+
+Each copy of LighthouseSync gets its updates from the repository that built it.
+To follow another one:
+
+- **PC:** type its name into **Update source** on the Updates page, as
+  `owner/name`. The dashboard then offers that repository's latest release, even
+  if its version number is lower than yours. A button there takes you back.
+- **Steam Frame:** run the install command from the other repository. The Updates
+  page has it ready to copy when the PC and the headset follow different ones.
+  The PC can't change it, so nobody else on your network can either.
+- **Quest:** install the Magisk module from the other repository's release.
+
+A release is a program that runs on your PC and headset. LighthouseSync checks
+that a download arrived whole, but it can't tell whether it's safe, so follow
+only people you trust.
 
 ## Uninstall
 
@@ -267,11 +282,38 @@ gh attestation verify LighthouseSync-steamvr-1.26.1.zip --repo ronaldburns/Light
   build (which doesn't update itself) and PNGs of every dashboard page.
 - **Upstream Sync** checks QuestLHSync every day and opens a pull request with
   its new commits, built. Merge it with **Create a merge commit**, so the next
-  sync doesn't conflict with rewritten commits.
+  sync doesn't conflict with rewritten commits. The pull request follows
+  QuestLHSync's branch, so read what's in it when you merge.
+- **What can reach a release:** only commits on `master`. A pull request's build
+  gets a read-only token and no secrets. The builds restore no caches, and what
+  they download (Zig and Frida) is checked against a hash in this repository.
+  Every action is pinned to a commit.
 - QuestLHSync's internal names stay: the `questlhsync` folders, the DLL and exe
   names, the data folder, the Frame's `questlhsync.service` and the Magisk
   module's id. That keeps merges from QuestLHSync clean and lets installs
   upgrade in place.
+
+### Making your own fork
+
+A fork builds and publishes its own releases, and copies installed from them
+update from your fork:
+
+1. Fork the repository, then open its **Actions** tab and turn workflows on.
+   GitHub keeps them off in new forks.
+2. Push a change to `master`, or run the **Release** workflow by hand. The
+   version continues from the tags your fork has.
+3. In your README, change `ronaldburns/LighthouseSync` in the install commands to
+   your fork's name.
+
+Your releases never touch this repository, and this one's never reach your
+users. To be sent new commits as pull requests, enable the **Upstream Sync**
+workflow and allow GitHub Actions to create pull requests (**Settings > Actions >
+General**). It follows QuestLHSync. To follow LighthouseSync instead, add a
+repository variable named `UPSTREAM_REPO` with the value
+`ronaldburns/LighthouseSync`.
+
+Please keep `LICENSE` and the third-party notices in what you publish.
+`lhs/package.py` puts them and every license's full text into each package.
 
 ### Code signing
 
@@ -295,7 +337,8 @@ As in QuestLHSync (see [Building](../README.md#building)), plus:
 ```
 python lhs\stamp.py v1.26.3 [owner/name]    stamp a version into the builds; --clear for a local build again
 QuestLHSync.exe --preview <dir> [kind] [width height scale]   PNGs of the dashboard pages, sample data; the kinds
-                                            are locked, acquiring, searching, stale, headset, openhouse, openhouse-settling
+                                            are locked, acquiring, searching, stale, headset, othersource, openhouse,
+                                            openhouse-settling
 QuestLHSync.exe --selftest <file>           checks the dashboard without showing a window or changing SteamVR
 python lhs\build_panel.py                   the Steam Frame's page, into build\panel\ (Zig, as frame\build.py)
 lighthousesync-panel --probe                on the headset: whether its SteamVR has the page, changing nothing
@@ -310,14 +353,23 @@ Build workflow does. A build that isn't stamped calls itself a development
 build and doesn't update itself.
 
 The dashboard and the headset's page use [Dear ImGui](https://github.com/ocornut/imgui)
-and the [IBM Plex](https://github.com/IBM/plex) fonts, and the page is built against the
+and fonts made from [IBM Plex](https://github.com/IBM/plex), and the page is built against the
 [Vulkan headers](https://github.com/KhronosGroup/Vulkan-Headers), all in
 `third_party/`. Their notices are in
 [lhs/THIRD_PARTY_NOTICES.md](../lhs/THIRD_PARTY_NOTICES.md).
 
 ## License
 
-MIT, like QuestLHSync: see [LICENSE](../LICENSE).
+MIT, like QuestLHSync: see [LICENSE](../LICENSE). What it uses from others is listed
+in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) and
+[lhs/THIRD_PARTY_NOTICES.md](../lhs/THIRD_PARTY_NOTICES.md), and every release package
+has the full license texts in its `licenses` folder.
+
+Thanks to [CreoleVR](https://github.com/CreoleVR) for QuestLHSync,
+[NotZoeyDev](https://github.com/NotZoeyDev) for its Steam Frame support,
+[YusufOzmen01](https://github.com/YusufOzmen01) for OpenHouse and its support here, and
+[libsurvive](https://github.com/cntools/libsurvive)'s authors for working out how the
+hardware talks.
 
 LighthouseSync is not affiliated with CreoleVR, Meta or Valve. Meta Quest is a
 trademark of Meta Platforms, Inc.; Steam Frame and SteamVR are trademarks of
