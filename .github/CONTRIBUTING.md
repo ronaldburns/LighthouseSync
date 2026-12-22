@@ -1,7 +1,7 @@
 # Contributing
 
-Thanks for wanting to help. Small fixes are welcome as pull requests right away. For something bigger, please say what
-you have in mind before you build it.
+Thanks for wanting to help. Small fixes are welcome as pull requests right away. For something bigger, please
+[open an issue](https://github.com/ronaldburns/LighthouseSync/issues/new/choose) before you build it.
 
 ## Where it belongs
 
@@ -30,5 +30,6 @@ contribute is under this repository's [MIT license](../LICENSE).
 
 ## Reporting a problem
 
-[Troubleshooting](../docs/troubleshooting.md) has what to try first, and what helps to find a problem. For security
-problems, see [SECURITY.md](SECURITY.md).
+[Troubleshooting](../docs/troubleshooting.md) has what to try first, and what helps to find a problem. Then
+[open an issue](https://github.com/ronaldburns/LighthouseSync/issues/new/choose). Security problems go
+[through a private report](SECURITY.md#reporting-a-vulnerability) instead.

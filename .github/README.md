@@ -61,8 +61,8 @@ you if:
   and in VR.
 
 QuestLHSync is the original, and the better pick if you want the smaller program and its
-author's own support. CreoleVR doesn't support LighthouseSync, so please don't report its
-problems there.
+author's own support. CreoleVR doesn't support LighthouseSync, so please report its problems
+[here](https://github.com/ronaldburns/LighthouseSync/issues/new/choose), not there.
 
 Trying it is easy to undo. It installs in place of QuestLHSync and keeps your saved base
 stations and settings. To go back, [uninstall](../docs/guide.md#uninstall) it and install
@@ -209,6 +209,7 @@ Overview page. See [troubleshooting](../docs/troubleshooting.md#color-cameras-on
 | --- | --- |
 | [Guide](../docs/guide.md) | Installing, every page, settings, updates, uninstalling |
 | [Troubleshooting](../docs/troubleshooting.md) | What each status means, and what to do about it |
+| [Report a problem or an idea](https://github.com/ronaldburns/LighthouseSync/issues/new/choose) | When troubleshooting didn't help, or something is missing |
 | [OpenHouse](../docs/openhouse.md) | Several trackers on one dongle, and mixed base stations |
 | [How it works](../docs/how-it-works.md) | The method, the measurements and the limits |
 | [Release notes](../docs/releases/1.28.3.md) and [changelog](../CHANGELOG.md) | What changed in each version |

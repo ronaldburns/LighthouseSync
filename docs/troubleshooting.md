@@ -79,7 +79,10 @@ enough.
   **Install it now** on its LighthouseSync page. If **Automatic updates** is off there, turn it on.
 - **To see when the headset checks next,** run `systemctl --user list-timers lighthousesync-update.timer` on it.
 
-## Logs, and what helps to find a problem
+## Reporting a problem
+
+If nothing here helps, [open an issue](https://github.com/ronaldburns/LighthouseSync/issues/new/choose). What helps to
+find the problem:
 
 - the version, and which headset, base stations and streaming app you use
 - what the Overview page says
@@ -88,7 +91,8 @@ enough.
 - for tracking problems, a recording: **Record session** on the Diagnostics page while it happens
 
 Logs and recordings have no pictures in them, but they do have your devices' serial numbers and where
-everything is in your room. Share them only where you're fine with that.
+everything is in your room. Issues are public, so look through a log before you post it. If you have a recording, say
+so instead of attaching it.
 
 Please don't report LighthouseSync's problems to CreoleVR. If the same thing happens with
 [QuestLHSync](https://github.com/CreoleVR/QuestLHSync) itself, its author will want to know.

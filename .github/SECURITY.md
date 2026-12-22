@@ -49,6 +49,6 @@ Only the [latest release](https://github.com/ronaldburns/LighthouseSync/releases
 
 ## Reporting a vulnerability
 
-Please don't describe it in public before there's a fix. If this repository's **Security** tab has a
-**Report a vulnerability** button, use that. For a problem that's in QuestLHSync too, tell
+Please [report it privately](https://github.com/ronaldburns/LighthouseSync/security/advisories/new)
+instead of in a public issue, so it can be fixed before everybody knows about it. For a problem that's in QuestLHSync too, tell
 [CreoleVR](https://github.com/CreoleVR/QuestLHSync) as well.

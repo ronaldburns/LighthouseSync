@@ -8,5 +8,6 @@
 - [Release notes for 1.28.3](releases/1.28.3.md), and the [changelog](../CHANGELOG.md) for every version
 - [Security and privacy](../.github/SECURITY.md)
 - [Contributing](../.github/CONTRIBUTING.md)
+- [Report a problem or an idea](https://github.com/ronaldburns/LighthouseSync/issues/new/choose)
 
 New here? Start with the [README](../.github/README.md).
