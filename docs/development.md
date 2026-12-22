@@ -17,6 +17,7 @@
 | `src/panel`, `lhs/panel` | The Steam Frame's own page |
 | `src/common` | What the parts share, like the status in shared memory |
 | `lhs` | LighthouseSync's installers, packaging and release notes |
+| `tests` | The tests, and [what they cover](../tests/README.md) |
 | `third_party` | Libraries, with their licenses |
 
 QuestLHSync's internal names stay: the `questlhsync` folders, the DLL and exe names, the data folder, the Frame's
@@ -47,6 +48,16 @@ The dashboard and the headset's page use [Dear ImGui](https://github.com/ocornut
 ## Testing
 
 ```
+python tests\run.py                         builds and runs all tests, in about a minute; needs only Visual Studio and Python
+```
+
+They run LighthouseSync's own code in simulated rooms, without a headset or SteamVR.
+[tests/README.md](../tests/README.md) says what they cover and what they don't, and how to measure the accuracy on a
+recording of your own room.
+
+To look at single parts by hand:
+
+```
 QuestLHSync.exe --preview <dir> [kind] [width height scale]   PNGs of the dashboard pages, sample data; the kinds
                                             are locked, acquiring, searching, stale, headset, othersource, openhouse,
                                             openhouse-settling
@@ -60,12 +71,12 @@ python src\tools\fake_lhsyncd.py            a headset that isn't there, for the 
 the alignment before and after a change to it on the same recording. Recordings have your devices' serial numbers in
 them, so don't commit them.
 
-The Build workflow runs on pull requests. Its artifacts have a development build and
-a picture of every dashboard page.
+The Build workflow runs on pull requests. It runs the tests, and its artifacts have a development build and
+a picture of every dashboard page. If a test fails, what the tests printed is there too.
 
 ## Releases
 
-- **Every push to `master` that changes more than documentation** runs the Release workflow, which builds everything on
+- **Every push to `master` that changes more than documentation or tests** runs the Release workflow, which builds everything on
   GitHub's runners and publishes `v<QuestLHSync version>.<n>`: v1.26.1, v1.26.2 and so on, then v1.27.1 after
   QuestLHSync 1.27 is merged.
 - **Release notes** come from `docs/releases/<version>.md`, or from the version's part of
@@ -73,7 +84,7 @@ a picture of every dashboard page.
   together, and running it shows how they'll look:
 
   ```sh
-  VERSION=1.28.5 bash lhs/release_notes.sh
+  VERSION=1.28.6 bash lhs/release_notes.sh
   ```
 
   Start a page with a short `## TLDR` and put the rest under `## In detail`. The dashboard shows only the TLDR. Write each
