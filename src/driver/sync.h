@@ -685,10 +685,11 @@ class Sync {
   struct Shot { double pc, t, hg, grid_pc; int cam; bool have_lag; std::vector<Spot> bl; };
   std::deque<Shot> waiting_;
   void Use(const Shot &f);  // under net_
-  // Two cameras sending one picture. SteamOS does it to the Frame's upper pair since 20261106 while the color cameras
-  // on its expansion port are plugged in: both then run through one receiver, which only camera 2 is wired to. The
-  // other's spots point where nothing is (its axis is 124 degrees off), so it's left out for as long as that lasts.
-  // Spots equal to a tenth of a pixel, in size and in brightness, in kCopies lit frames in a row are no coincidence
+  // Two cameras sending one picture. SteamOS does it to the Frame's upper pair since 20261106 once color cameras on its
+  // expansion port are plugged in, until it restarts without them: both then run through one receiver, which only
+  // camera 2 is wired to. The other's spots point where nothing is (its axis is 124 degrees off), so it's left out for
+  // as long as that lasts. Spots equal to a tenth of a pixel, in size and in brightness, in kCopies lit frames in a row
+  // are no coincidence
   struct Newest { double hs = -1; std::vector<Spot> bl; };
   std::map<int, Newest> newest_;                // under net_: each camera's newest short frame
   std::map<std::pair<int, int>, int> alike_;    // under net_: lit frames in a row two cameras agreed (> 0) or not (< 0)

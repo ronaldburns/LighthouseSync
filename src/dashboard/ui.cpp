@@ -1734,8 +1734,8 @@ bool CopiedCamera(const Model &m) {
     const LhsCam &c = m.ex.cam[i];
     if (c.used < LHS_CAM_COPY || m.ex.updated - c.last > 5) continue;
     const char *os = m.have_room && !strncmp(m.room.headset_fw, "SteamOS", 7) ? m.room.headset_fw : "SteamOS";
-    Notice(F("Cameras %d and %d on the headset are sending the same picture, so camera %d is left out. %s does this while color "
-             "cameras are plugged into the headset. Unplugging them brings camera %d back. A newer SteamOS may fix it.",
+    Notice(F("Cameras %d and %d on the headset are sending the same picture, so camera %d is left out. %s does this when color "
+             "cameras are plugged into the headset. To get camera %d back, unplug them and restart the headset. A newer SteamOS may fix it.",
              c.used - LHS_CAM_COPY, c.id, c.id, os, c.id).c_str(),
            col::warn);
     return true;
