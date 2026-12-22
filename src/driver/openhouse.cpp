@@ -63,6 +63,11 @@ void OpenhouseRoom::Update(Sync &sync, std::map<std::string, std::pair<V3, M3>> 
   }
   if (!ours) {
     sync.SetRoomSource(false, true, 0);
+    if (on_state) {
+      State s;
+      s.used = &raw;
+      on_state(now, s);
+    }
     return;
   }
   // Only the well-placed stations: one openhouse is relearning (bumped, or barely seen) is placed with a large sigma
@@ -97,8 +102,25 @@ void OpenhouseRoom::Update(Sync &sync, std::map<std::string, std::pair<V3, M3>> 
   }
   if (own.size() < 2) still_since_ = now;
   if (epoch_ == 0 && own.size() >= 2) epoch_ = 1;
-  const bool settled = own.size() >= 2 && now - still_since_ >= kStillFor;
+  // LighthouseSync: a new room is handed out before openhouse knows its level, up to 5 deg off, and is turned level
+  // later (its RawAlignment). The alignment finds a yaw and a place, so on a tilted room it can settle on a wrong one:
+  // it waits until openhouse has called this room settled once. Not longer than its levelling waits, though: a base
+  // station it hardly sees can keep a room from ever settling
+  constexpr double kLevelWait = 130;  // s; openhouse levels after 120 whatever it knows
+  const std::string level_id(r.room, strnlen(r.room, sizeof r.room));
+  if (level_id != level_id_) {
+    level_id_ = level_id;
+    levelled_ = false;
+    level_since_ = now;
+  }
+  if (own.size() < 2 && !levelled_) level_since_ = now;
+  if (!levelled_ && (r.settled || now - level_since_ > kLevelWait)) {
+    levelled_ = true;
+    log_(r.settled ? "openhouse has its room's level" : "openhouse's room hasn't settled for a while: going on without");
+  }
+  const bool settled = levelled_ && own.size() >= 2 && now - still_since_ >= kStillFor;
   sync.SetRoomSource(true, settled, epoch_);
+  if (on_state) on_state(now, State{&r, &own, settled, levelled_, now - still_since_, epoch_ ? epoch_ - 1 : 0});
   // A different room (reset from openhouse's settings, its room file deleted, or the stations moved enough to start
   // over): the alignment and the station places learned against the old one are wrong, so start over.
   const std::string id(r.room, strnlen(r.room, sizeof r.room));

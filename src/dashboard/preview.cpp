@@ -10,6 +10,7 @@
 #include <algorithm>
 
 #include "imgui.h"
+#include "openhouse_link.h"
 #include "swr.h"
 #include "theme.h"
 #include "ui.h"
@@ -18,6 +19,14 @@ namespace lhs {
 namespace {
 
 void Put(char *dst, size_t n, const char *s) { snprintf(dst, n, "%s", s); }
+
+// a Doorman dongle's slots from n on, with nothing paired
+static std::string EmptySlots(const char *dongle, int n) {
+  std::string s;
+  for (; n < 10; n++)
+    s += (s.empty() ? "" : ",") + ui::F("{\"serial\":\"%s/%d\",\"connected\":\"\",\"kind\":\"openhouse\",\"slot\":%d,\"paired\":false,\"linked\":false,\"firmware\":50}", dongle, n, n);
+  return s;
+}
 
 Model Sample(const char *kind) {
   Model m;
@@ -30,7 +39,7 @@ Model Sample(const char *kind) {
   Put(s.hmd, sizeof s.hmd, "Steam Frame");
   Put(s.hmd_system, sizeof s.hmd_system, "steamlink");
   Put(s.headset, sizeof s.headset, "Steam Frame");
-  Put(s.headset_addr, sizeof s.headset_addr, "192.168.1.107:47280");
+  Put(s.headset_addr, sizeof s.headset_addr, "192.168.1.50:47280");
   Put(s.headset_fw, sizeof s.headset_fw, "SteamOS 3.8");
   s.cam_fps = 60;
   s.spot_rate = 41;
@@ -48,7 +57,7 @@ Model Sample(const char *kind) {
   s.yaw_deg = -5.76; s.t[0] = -1.071; s.t[1] = 2.124; s.t[2] = 2.432;
   s.med_deg = 0.14; s.nfit = 788; s.locked_for = 754; s.lag_cm = 0.3;
   const char *logs[] = {"21:53:10  seeded from saved stations: yaw -5.765 t [-1.0713, 2.1258, 2.4309] miss 0.0 cm",
-                        "21:53:12  Steam Frame at 192.168.1.107: connected",
+                        "21:53:12  Steam Frame at 192.168.1.50: connected",
                         "21:53:12  camera calibration: xrservice",
                         "21:53:41  timing for steamlink: 15.3 ms (best fit 15.3 ms on 212 fast-head sightings)",
                         "21:55:02  lighthouse frame: SteamVR's is 0.75 deg from the reference"};
@@ -58,7 +67,7 @@ Model Sample(const char *kind) {
   LhsExtra &x = m.ex;
   Put(x.driver_version, sizeof x.driver_version, LHS_VERSION);
   Put(x.repo, sizeof x.repo, LHS_REPO);
-  Put(x.module_version, sizeof x.module_version, "v1.26");
+  Put(x.module_version, sizeof x.module_version, "v" LHS_VERSION);
   x.updated = 500;
   x.connected_for = 2280;
   x.lines_per_s = 248;
@@ -151,14 +160,50 @@ Model Sample(const char *kind) {
     float y = yaw_deg * 3.14159265f / 180.f, c = cosf(y), sn = sinf(y);
     float R[9] = {c, 0, sn, 0, 1, 0, -sn, 0, c};
     memcpy(d.R, R, sizeof R);
+    d.lighthouse = kind != kDevHmd;
     m.devices.push_back(d);
   };
   dev(kDevHmd, "", "Steam Frame", 0.2f, 1.65f, 0.1f, 20, true);
   dev(kDevStation, "LHB-1A2B3C4D", "Valve SR Imp", -1.9f, 2.2f, -1.7f, -135, true);
   dev(kDevStation, "LHB-5E6F7A8B", "Valve SR Imp", 1.8f, 2.1f, 1.6f, 45, true);
-  dev(kDevTracker, "LHR-1C266268", "VIVE Tracker", 0.1f, 1.0f, 0.15f, 0, true);
-  dev(kDevTracker, "LHR-0F31A2B4", "VIVE Tracker", 0.3f, 0.1f, 0.3f, 0, true);
-  dev(kDevTracker, "LHR-77D0E911", "VIVE Tracker", 0.05f, 0.1f, 0.2f, 0, false);
+  dev(kDevTracker, "LHR-2B7D4E90", "VIVE Tracker Pro MV", 0.1f, 1.0f, 0.15f, 0, true);
+  dev(kDevTracker, "LHR-0F31A2B4", "VIVE Tracker Pro MV", 0.3f, 0.1f, 0.3f, 0, true);
+  dev(kDevTracker, "LHR-77D0E911", "VIVE Tracker 3.0 MV", 0.05f, 0.1f, 0.2f, 0, false);
+  dev(kDevController, "LHR-C04E8A35", "Knuckles Right", 0.6f, 1.1f, 0.0f, 0, true);
+  // the devices' details, and five minutes of tracking with a few losses
+  m.have_room = true;
+  LhsRoom &rm = m.room;
+  rm.magic = LHS_ROOM_MAGIC; rm.version = LHS_ROOM_VERSION; rm.settled = rm.levelled = 1;
+  auto rst = [&](const char *serial, int visible, int placed, int used, double sigma) {
+    LhsRoomStation &t = rm.st[rm.nst++];
+    Put(t.serial, sizeof t.serial, serial);
+    t.visible = visible; t.placed = placed; t.used = used; t.sigma = sigma;
+  };
+  rst("LHB-1A2B3C4D", 1, 1, 1, -1);
+  rst("LHB-5E6F7A8B", 1, 1, 1, -1);
+  const char *roles[] = {"", "", "", "Waist tracker", "Left foot tracker", "Right foot tracker", "Right controller"};
+  const char *rx[] = {"", "", "", "5D20B7E148", "9B02C41D77", "1F6A90E3C5", "3C81D5520E"};
+  const float bat[] = {-1, -1, -1, 0.82f, 0.61f, 0.11f, 0.95f};
+  for (size_t i = 0; i < m.devices.size(); i++) {
+    Device &d = m.devices[i];
+    if (d.kind == kDevStation) d.channel = i == 1 ? "1" : "3", d.maker = "Valve", d.firmware = "3009";
+    if (i < 3) continue;
+    d.role = roles[i]; d.dongle = rx[i]; d.battery = bat[i]; d.charging = i == 6;
+    d.maker = i == 6 ? "Valve" : "HTC";
+    d.firmware = ui::FirmwareText(0, i == 6 ? "1632527133 watchman 2021-09-24 FPGA 538(2.26/10/2)" : i == 5 ? "1667498453 watchman" : "1541806442 watchman");
+    d.radio = ui::FirmwareText(i == 6 ? 1632527279 : i == 5 ? 1636591117 : 1541801793, "");
+    d.hardware = ui::HardwareText(i == 6 ? "product 129 rev 21.11.9 lot 2019/6/28 0" : i == 5 ? "product 137 rev 1.2.5 lot 2021/1/1 0" : "product 128 rev 2.1.6 lot 2018/1/1 0");
+    d.update = i == 4;
+    TrackStats &t = m.tracks[d.serial];
+    for (int k = 0; k < (i == 6 ? 170 : kTrackKept); k++)
+      t.secs.push_back(i == 5 ? (k > 270 || k % 61 < 4 ? 2 : 1) : i == 4 && k == 120 ? 2 : 1);
+    t.total = 1260; t.tracked = i == 5 ? 1130 : i == 4 ? 1259 : 1260; t.drops = i == 5 ? 7 : i == 4 ? 1 : 0;
+    t.ok = d.tracking; t.here = true;
+  }
+  // the four dongles in use, and one plugged in that nothing uses
+  m.have_usb = true;
+  for (int i : {3, 4, 5, 6}) m.usb.push_back({rx[i], false});
+  m.usb.push_back({"A71C0F3E62", false});
   m.have_play_area = true;
   float pa[4][3] = {{-1.5f, 0, -1.2f}, {1.5f, 0, -1.2f}, {1.5f, 0, 1.2f}, {-1.5f, 0, 1.2f}};
   memcpy(m.play_area, pa, sizeof pa);
@@ -173,12 +218,12 @@ Model Sample(const char *kind) {
   m.power = {p1, p2, p3};
 
   m.upd.state = kUpdAvailable;
-  m.upd.latest = "v1.26.2";
-  m.upd.published = "2026-10-23";
+  m.upd.latest = "v1.99.1";
+  m.upd.published = "2026-12-30";
   m.upd.checked = "21:40";
   m.upd.notes =
       "## Fixes\n- The tracking view keeps base stations SteamVR lost for a moment.\n- Settings changed in VR save right "
-      "away.\n\n## Upstream\n- QuestLHSync 1.27: faster first lock on the Steam Frame.";
+      "away.\n\n## Upstream\n- QuestLHSync 1.99: faster first lock on the Steam Frame.";
   m.prefs.developer = true;
   m.data_dir = "C:\\Users\\you\\AppData\\Local\\QuestLHSync";
   for (int i = 0; i < 60; i++)
@@ -198,8 +243,54 @@ Model Sample(const char *kind) {
     m.upd.state = kUpdIdle;
   } else if (!strcmp(kind, "stale")) {
     m.stale = true;
-  } else if (!strcmp(kind, "olddriver")) {  // a driver from before the labelled spots
+  } else if (!strcmp(kind, "olddriver")) {  // a driver from before the labelled spots and the Devices page
     m.cams = CameraDots();
+    m.have_room = false;
+    memset(&m.room, 0, sizeof m.room);
+  } else if (!strncmp(kind, "openhouse", 9)) {
+    // openhouse in place of SteamVR's lighthouse driver: two dongles and a repeater
+    rm.source = LHS_ROOM_OPENHOUSE;
+    Put(rm.room, sizeof rm.room, "sample");
+    rm.st[0].sigma = 0.0021; rm.st[1].sigma = 0.0034; rm.st[0].origin = 1; rm.still_for = 900; rm.moves = 1;
+    rst("LHB-90AB12CD", 1, 1, 0, 0.061);
+    for (Device &d : m.devices)
+      if (d.lighthouse) {  // it reports no firmware of theirs
+        d.driver = "openhouse 1.0.5";
+        d.firmware.clear(), d.radio.clear(), d.hardware.clear();
+        d.update = false;
+      }
+    dev(kDevStation, "LHB-90AB12CD", "HTC V2-XD/XE", -1.7f, 2.3f, 1.5f, -45, true);
+    m.devices.back().maker = "HTC"; m.devices.back().channel = "b"; m.devices.back().driver = "openhouse 1.0.5";
+    m.usb = {{"OHDG-1234ABCD", true}, {"OHDG-5E6F7788", true}, {"OHDG-90AB34CD", true}};
+    // as its driver sends it, through the same reader
+    ParseOpenhouseState(
+        std::string("{\"bases\":[],\"devices\":["
+        "{\"serial\":\"LHR-2B7D4E90\",\"state\":\"tracking\",\"battery\":82,\"connected\":true,\"enabled\":true,\"basesSeen\":2,\"coverage\":[{\"base\":\"LHB-1A2B3C4D\",\"frames\":50,\"sensors\":9},{\"base\":\"LHB-5E6F7A8B\",\"frames\":50,\"sensors\":7}]},"
+        "{\"serial\":\"LHR-0F31A2B4\",\"state\":\"coasting\",\"battery\":61,\"connected\":true,\"enabled\":true,\"basesSeen\":1,\"coverage\":[{\"base\":\"LHB-5E6F7A8B\",\"frames\":12,\"sensors\":4}]},"
+        "{\"serial\":\"LHR-77D0E911\",\"state\":\"lost\",\"battery\":11,\"connected\":true,\"enabled\":true,\"basesSeen\":0,\"coverage\":[]},"
+        "{\"serial\":\"LHR-C04E8A35\",\"state\":\"tracking\",\"battery\":95,\"charging\":true,\"connected\":true,\"enabled\":true,\"basesSeen\":2,\"coverage\":[{\"base\":\"LHB-1A2B3C4D\",\"frames\":50,\"sensors\":11}]}],"
+        "\"receivers\":["
+        "{\"serial\":\"OHDG-1234ABCD/0\",\"connected\":\"LHR-2B7D4E90\",\"kind\":\"openhouse\",\"slot\":0,\"paired\":true,\"linked\":true,\"loss\":0.3,\"rssi\":[-48,-51],\"framesPerSec\":240,\"firmware\":50,\"radio\":167772183,\"radioOld\":false},"
+        "{\"serial\":\"OHDG-1234ABCD/1\",\"connected\":\"LHR-0F31A2B4\",\"kind\":\"openhouse\",\"slot\":1,\"paired\":true,\"linked\":true,\"loss\":7.8,\"rssi\":[-74,-71],\"framesPerSec\":236,\"firmware\":50,\"radio\":167772183,\"radioOld\":true},"
+        "{\"serial\":\"OHDG-1234ABCD/2\",\"connected\":\"LHR-77D0E911\",\"kind\":\"openhouse\",\"slot\":2,\"paired\":true,\"linked\":true,\"loss\":31.0,\"rssi\":[-88,-84],\"framesPerSec\":170,\"firmware\":50,\"radio\":167772183,\"radioOld\":false},")
+        + EmptySlots("OHDG-1234ABCD", 3) + ","
+        + "{\"serial\":\"OHDG-5E6F7788/0\",\"connected\":\"LHR-C04E8A35\",\"kind\":\"openhouse\",\"slot\":0,\"paired\":true,\"linked\":true,\"loss\":0.1,\"rssi\":[-45,-47],\"framesPerSec\":242,\"firmware\":50,\"radio\":167772183,\"radioOld\":false},"
+        + EmptySlots("OHDG-5E6F7788", 1) + "],"
+        + "\"dongles\":[{\"serial\":\"OHDG-1234ABCD\",\"role\":\"main\",\"board\":1,\"repeaters\":[{\"serial\":\"OHDG-90AB34CD\",\"firmware\":50}]},{\"serial\":\"OHDG-5E6F7788\",\"role\":\"main\",\"board\":1},"
+        "{\"serial\":\"OHDG-90AB34CD\",\"role\":\"repeater\",\"board\":0,\"main\":\"OHDG-1234ABCD\",\"following\":true,\"state\":2}],"
+        "\"settings\":{\"mixedLight\":true},\"type\":\"state\"}",
+        m.oh);
+    m.oh.connected = !m.oh.devices.empty();
+    m.oh.version = "1.0.5";
+    m.upd.state = kUpdCurrent;
+    if (!strcmp(kind, "openhouse-settling")) {
+      rm.settled = rm.levelled = 0; rm.still_for = 0; rm.moves = 0;
+      rm.st[1].placed = rm.st[1].used = 0; rm.st[1].sigma = -1;
+      s.state = QLHS_NO_STATIONS; s.nst = 0; s.locked = 0; s.nfit = 0; s.yaw_deg = 0; s.med_deg = -1; s.locked_for = -1;
+      m.cams.head.aligned = m.cams.head.nst = 0;
+      m.cams.dots.clear();
+      m.oh = OpenhouseInfo();
+    }
   } else if (!strcmp(kind, "headset")) {
     m.panel.connected = true;
     m.panel.version = "v1.26.3";
@@ -296,7 +387,7 @@ int RunPreview(const char *dir, const char *kind, int w, int h, float scale) {
   NoActions acts;
   swr::Image img;
   img.Resize(w, h);
-  static const char *names[] = {"overview", "stations", "tracking", "settings", "updates", "cameras", "diagnostics", "log", "cameras-around"};
+  static const char *names[] = {"overview", "stations", "devices", "tracking", "settings", "updates", "cameras", "diagnostics", "log", "cameras-around"};
   int fails = 0;
   for (int p = 0; p <= ui::kPageCount; p++) {
     ui::View v;

@@ -13,6 +13,7 @@
 
 #include "../common/lhs_dots.h"
 #include "../common/lhs_fork.h"
+#include "../common/lhs_room.h"
 #include "json.h"
 #include "lhs_driver.h"
 #include "net.h"
@@ -27,6 +28,7 @@ const char *kSection = "driver_questlhsync";
 LogFn g_log;
 HANDLE g_map;
 LhsExtra *g_x;
+LhsRoom *g_r;  // the base stations' source (lhs_room.h)
 
 // from the headset link's thread, under g_m
 std::mutex g_m;
@@ -324,6 +326,13 @@ void Init(LogFn log) {
     Copy(g_x->repo, sizeof g_x->repo, LHS_REPO);
     g_x->connected_for = g_x->heartbeat_age = -1;
   }
+  static HANDLE rmap = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(LhsRoom), LHS_ROOM_NAME);
+  if (rmap) g_r = (LhsRoom *)MapViewOfFile(rmap, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(LhsRoom));
+  if (g_r) {
+    memset((void *)g_r, 0, sizeof(LhsRoom));
+    g_r->magic = LHS_ROOM_MAGIC;
+    g_r->version = LHS_ROOM_VERSION;
+  }
   g_dmap = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(LhsDots), LHS_DOTS_NAME);
   if (g_dmap) g_d = (LhsDots *)MapViewOfFile(g_dmap, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(LhsDots));
   if (g_d) {
@@ -348,6 +357,48 @@ void Init(LogFn log) {
 
 void Watch(Sync &sync) {
   if (g_d) sync.on_dots = OnDots;
+}
+
+void OnRoom(double now, const OpenhouseRoom::State &s, Sync &sync) {
+  static double last = -1;
+  if (!g_r || (last >= 0 && now - last < 0.25)) return;
+  last = now;
+  LhsRoom o{};
+  o.source = s.room ? LHS_ROOM_OPENHOUSE : LHS_ROOM_STEAMVR;
+  o.updated = now;
+  o.settled = s.settled;
+  o.levelled = s.levelled;
+  o.still_for = s.still_for;
+  o.moves = (int64_t)s.moves;
+  o.spot_unsettled = sync.spots().unsettled;
+  if (s.room) {
+    Copy(o.room, sizeof o.room, std::string(s.room->room, strnlen(s.room->room, sizeof s.room->room)));
+    for (int i = 0; i < s.room->count && i < OPENHOUSE_ROOM_MAX_BASES && o.nst < LHS_ROOM_STATIONS; i++) {
+      const openhouse_room_base &b = s.room->bases[i];
+      const std::string serial(b.serial, strnlen(b.serial, sizeof b.serial));
+      LhsRoomStation &t = o.st[o.nst++];
+      Copy(t.serial, sizeof t.serial, serial);
+      t.visible = b.visible != 0;
+      t.placed = b.placed != 0;
+      t.used = s.used->count(serial) != 0;
+      t.origin = b.origin != 0;
+      t.sigma = b.placed ? b.sigma : -1;
+    }
+  } else {
+    for (auto &kv : *s.used) {
+      if (o.nst == LHS_ROOM_STATIONS) break;
+      LhsRoomStation &t = o.st[o.nst++];
+      Copy(t.serial, sizeof t.serial, kv.first);
+      t.visible = t.placed = t.used = 1;
+      t.sigma = -1;
+    }
+  }
+  InterlockedIncrement((volatile LONG *)&g_r->seq);  // odd: writing
+  MemoryBarrier();
+  const size_t from = offsetof(LhsRoom, source);
+  memcpy((char *)g_r + from, (const char *)&o + from, sizeof o - from);
+  MemoryBarrier();
+  InterlockedIncrement((volatile LONG *)&g_r->seq);
 }
 
 void OnLine(double now, const std::string &line) {

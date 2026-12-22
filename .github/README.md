@@ -6,31 +6,101 @@ The headset's tracking cameras see your SteamVR base stations, and that keeps
 the lighthouse space aligned with the headset's while you play.
 
 LighthouseSync is a fork of [QuestLHSync](https://github.com/CreoleVR/QuestLHSync)
-by CreoleVR. The tracking is QuestLHSync's, and the fork follows its updates.
-What the fork adds:
+by CreoleVR. The alignment itself is QuestLHSync's, and the fork follows its
+updates. Around it, the fork adds a full dashboard, support for OpenHouse, base
+station power, easier installs and automatic updates.
 
-- **A dashboard** that opens as a window on the desktop and as a page in the
-  SteamVR dashboard: the headset connection, every base station (signal, power,
-  which cameras see it), the alignment, settings, and developer pages for the
-  driver's log and for what the cameras see: each light spot, what the driver
-  takes it for, and where the base stations should be. Camera images never leave
-  the headset.
-- **A page in the Steam Frame's own SteamVR dashboard**, which shows the PC's
-  dashboard while you're in the headset, and the headset's own status and
-  updates when the PC isn't connected.
-- **Base station power:** wake 2.0 base stations up and put them to sleep over
-  Bluetooth.
-- **One-line installs** for the PC and the Steam Frame, checked against each
-  release's SHA-256 checksums.
-- **Updates everywhere:** the dashboard installs new versions on the PC, the
-  Steam Frame updates itself in the background, and Magisk updates the Quest
-  module.
-- **A release for every change** to `master`, with build provenance
-  attestations.
+![The Overview page: the headset, the alignment, the base stations and recent activity](../docs/lighthousesync/overview.png)
+
+**[Install](#install)** ·
+**[What's different](#whats-different-from-questlhsync)** ·
+**[A look around](#a-look-around)** ·
+**[OpenHouse](#openhouse)** ·
+**[Updates](#updates)** ·
+**[Latest release](https://github.com/ronaldburns/LighthouseSync/releases/latest)**
+
+## What's different from QuestLHSync
+
+Compared with QuestLHSync 1.28:
+
+| | QuestLHSync | LighthouseSync |
+| --- | --- | --- |
+| **Dashboard** | One status page | Six pages, and three more for developers, on the desktop and in SteamVR |
+| **Trackers and controllers** | Not shown | Tracking over the last five minutes, battery, dongle, firmware and hardware |
+| **Dongles** | Not shown | Every one plugged in, whether it's working, and which devices use it |
+| **What the cameras see** | Not shown | Each light spot, what it's taken for, and where base stations should be |
+| **Base station power** | No | Wake, standby and sleep for 2.0 base stations, by hand or with SteamVR |
+| **[OpenHouse](#openhouse)** | Not in a release yet | Works with it or with SteamVR's own driver |
+| **Settings** | Edited in SteamVR's settings file | Changed in the dashboard |
+| **On the Steam Frame** | No page | [A page of its own](#the-steam-frames-page) in the headset's SteamVR dashboard |
+| **Installing** | An installer for each device, or by hand | One line for the PC, one for the Steam Frame |
+| **Updating** | The PC's installer | The PC's dashboard, the Steam Frame by itself, and Magisk on a Quest |
+
+It also has tracking fixes of its own:
+
+- A base station that was moved is placed where SteamVR now measures it. It used
+  to be put back at its old place again and again, which reset the alignment.
+- A bad first measurement between two base stations no longer sticks. It could
+  leave trackers a foot or two off after a fresh install.
 
 LighthouseSync installs where QuestLHSync does and keeps its file names, so it
 replaces an existing QuestLHSync in place and keeps your saved base stations and
 settings.
+
+## A look around
+
+The screenshots show sample data.
+
+### Devices
+
+What was detected, and what's in use:
+
+- **The lighthouse driver** that's running, SteamVR's or OpenHouse, and where
+  the base stations' places come from.
+- **Base stations:** 1.0 or 2.0, channel, when the cameras last saw each one,
+  and whether the alignment uses it, or why not.
+- **Trackers and controllers:** battery, dongle, and a bar of the last five
+  minutes that shows every time tracking was lost.
+- **Dongles:** each one plugged in, whether it's working, and what's connected.
+
+With OpenHouse there's more: each device's signal and lost radio reports, how
+many base stations it sees, and which dongle is a repeater for which.
+
+![The Devices page with OpenHouse: the driver, base stations, trackers and dongles](../docs/lighthousesync/devices.png)
+
+Below that is each device's model, firmware and hardware revision, and whether
+its driver has newer firmware for it. The page sends your dongles and devices
+nothing: it reads Windows' list of devices and what the driver already knows.
+
+![Model, firmware, radio firmware and hardware revision of each device](../docs/lighthousesync/firmware.png)
+
+### Cameras
+
+Every light spot the headset's cameras report, live, and what the driver takes
+it for: a base station, another light, a dim one, or a lamp or window. Brackets
+show where each base station should be, so it's easy to see what's blocking one
+or which lamp is in the way.
+
+| Each camera | Around you |
+| --- | --- |
+| ![Each camera's light spots](../docs/lighthousesync/cameras.png) | ![Light spots around the headset](../docs/lighthousesync/cameras-around.png) |
+
+Camera images never leave the headset. Only the spots' positions, size and
+brightness do. This page and two more, Diagnostics and Log, show up after
+turning on **Developer pages** in Settings.
+
+### Base stations
+
+Wake 2.0 base stations up, or put them in standby or to sleep, over the PC's
+Bluetooth. They can also wake when SteamVR starts, and sleep when it quits.
+
+![The Base stations page with power controls](../docs/lighthousesync/base-stations.png)
+
+### Tracking view
+
+Where everything is in your play space, live, from above or from the front.
+
+![The Tracking view from above](../docs/lighthousesync/tracking-view.png)
 
 ## Install
 
@@ -70,6 +140,35 @@ lighthouse devices. Two tools correcting the same devices fight each other.
 
 [Use](../README.md#use), [settings](../README.md#settings) and
 [troubleshooting](../README.md#troubleshooting) are as in QuestLHSync.
+
+## OpenHouse
+
+[OpenHouse](https://github.com/YusufOzmen01/openhouse) replaces SteamVR's own
+lighthouse driver. With its Doorman firmware, one dongle runs up to ten trackers
+and controllers. LighthouseSync works with either driver and notices by itself
+which one is running, so there's nothing to set.
+
+- **The room:** the base stations' places come from the room OpenHouse builds.
+  While it still works out where they are or which way is level, the alignment
+  waits, and it leaves out a base station OpenHouse isn't sure of. In a new room
+  that can take two minutes with a tracker or controller moving. If a base
+  station is bumped or the room is reset, the alignment catches up by itself.
+- **Several dongles:** OpenHouse can run more than one, and turns a spare one
+  into a repeater by itself. The Devices page shows each dongle's status and
+  which one each device is on.
+- **1.0 and 2.0 base stations together:** OpenHouse has an experimental setting
+  for this, **Mixed basestations**, which SteamVR's own driver can't do. The
+  devices have to work with 2.0 base stations, and more than two 1.0 base
+  stations need OpenHouse's firmware on them. LighthouseSync aligns a room with
+  both kinds, and the Devices page says so when both are on but the setting
+  isn't.
+
+Mixed rooms and OpenHouse's radio details are tested with simulated rooms and
+data so far, not yet with real hardware.
+
+OpenHouse support is based on
+[CreoleVR/QuestLHSync#83](https://github.com/CreoleVR/QuestLHSync/pull/83) by
+YusufOzmen01.
 
 ## The Steam Frame's page
 
@@ -178,7 +277,8 @@ As in QuestLHSync (see [Building](../README.md#building)), plus:
 
 ```
 python lhs\stamp.py v1.26.3 [owner/name]    stamp a version into the builds; --clear for a local build again
-QuestLHSync.exe --preview <dir> [locked|acquiring|searching|stale|headset]   PNGs of the dashboard pages, sample data
+QuestLHSync.exe --preview <dir> [kind] [width height scale]   PNGs of the dashboard pages, sample data; the kinds
+                                            are locked, acquiring, searching, stale, headset, openhouse, openhouse-settling
 QuestLHSync.exe --selftest <file>           checks the dashboard without showing a window or changing SteamVR
 python lhs\build_panel.py                   the Steam Frame's page, into build\panel\ (Zig, as frame\build.py)
 lighthousesync-panel --probe                on the headset: whether its SteamVR has the page, changing nothing

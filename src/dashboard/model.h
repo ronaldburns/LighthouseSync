@@ -5,11 +5,13 @@
 #include <stdint.h>
 
 #include <deque>
+#include <map>
 #include <string>
 #include <vector>
 
 #include "../common/lhs_dots.h"
 #include "../common/lhs_fork.h"
+#include "../common/lhs_room.h"
 
 namespace lhs {
 
@@ -22,6 +24,31 @@ struct Device {
   bool tracking = false;  // pose valid and running OK
   float p[3] = {};
   float R[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};  // rotation, rows
+  bool lighthouse = false;   // the lighthouse driver's (SteamVR's or openhouse), not the headset's
+  std::string driver;        // Prop_DriverVersion: "openhouse 1.0.5"
+  std::string role;          // "Left controller", "Waist tracker"
+  std::string channel;       // a base station's
+  std::string dongle;        // the receiver it talks through
+  float battery = -1;        // 0..1, -1 not known
+  bool charging = false;
+  std::string maker, firmware, radio, hardware;  // as its driver reports them, "" when it doesn't
+  bool update = false;       // its driver says there's newer firmware
+};
+
+// a lighthouse dongle plugged into this PC, from Windows' own list (usb_dongles.h)
+struct UsbDongle {
+  std::string serial;
+  bool doorman = false;      // openhouse's firmware, else Valve's
+};
+
+// how steadily a device tracks, sampled by the dashboard while SteamVR has it connected
+constexpr int kTrackKept = 300;  // seconds
+struct TrackStats {
+  std::deque<uint8_t> secs;   // one a second, newest last: 0 not connected, 1 tracked all of it, 2 lost for some
+  double tracked = 0, total = 0;  // s since the dashboard started
+  int drops = 0;              // times it was lost
+  bool ok = false, here = false;  // now
+  uint8_t cur = 0;            // the second under way
 };
 
 enum PowerState { kPowerUnknown = -1, kPowerSleep = 0, kPowerStarting = 1, kPowerStandby = 2, kPowerOn = 3 };
@@ -84,6 +111,42 @@ struct CameraDots {
 };
 constexpr double kDotsKept = 20;
 
+// openhouse's own details, while the Devices page is on screen (openhouse_link.h)
+struct OpenhouseDevice {
+  std::string serial, state;  // "tracking", "coasting", "lost", "acquiring", "disconnected", "uninitialized"
+  int battery = -1;           // %
+  bool charging = false, connected = false, enabled = true;
+  int bases_seen = 0, sensors = 0;  // base stations it sees now, and its sensors they hit
+};
+struct OpenhouseLinkInfo {  // a dongle's connection to one device: a Doorman slot, or a Watchman dongle
+  std::string dongle, device;
+  int slot = -1;            // -1: a Watchman dongle
+  bool paired = false, linked = false;
+  float loss = -1;          // % of its answers lost, -1 not known
+  float rate = 0;           // radio frames a second
+  int rssi[2] = {};         // dBm at the dongle and at the device, 0 not known
+  int firmware = 0;         // the dongle's
+  uint32_t radio = 0;       // the device's radio firmware, 0 not known
+  bool firmware_old = false, radio_old = false, radio_incompatible = false;
+};
+struct OpenhouseDongle {
+  std::string serial;
+  int board = -1;           // 0 Pro Micro, 1 Holyiot, 2 PCA10059, 3 Kuroshin
+  bool repeater = false;
+  int firmware = 0;         // a repeater's, from its main dongle; the others' are with their slots
+  std::string main;         // a repeater's: the dongle it repeats for, "" when that isn't plugged in here
+  bool following = false;   // ...and it hears it
+  int state = -1;           // ...0 looking for a dongle, 1 standby, 2 relaying, 3 weak signal
+};
+struct OpenhouseInfo {
+  bool connected = false;
+  int mixed = -1;           // its setting for 1.0 and 2.0 base stations together: 1 on, 0 off, -1 not known
+  std::string version;
+  std::vector<OpenhouseDevice> devices;
+  std::vector<OpenhouseLinkInfo> links;
+  std::vector<OpenhouseDongle> dongles;
+};
+
 struct Model {
   double now = 0;  // seconds, monotonic; on Windows the driver's clock too (QPC)
 
@@ -94,10 +157,16 @@ struct Model {
   bool have_extra = false;   // the LighthouseSync part of it (an upstream driver hasn't got it)
   LhsExtra ex{};
   CameraDots cams;
+  bool have_room = false;    // it says whose base stations it uses (lhs_room.h)
+  LhsRoom room{};
+  bool have_usb = false;     // the dongles plugged in are known (only while the Devices page is on screen)
+  std::vector<UsbDongle> usb;
 
   // SteamVR
   bool vr = false;
   std::vector<Device> devices;
+  std::map<std::string, TrackStats> tracks;  // by serial
+  OpenhouseInfo oh;
   bool have_play_area = false;
   float play_area[4][3] = {};  // corners, standing space
 

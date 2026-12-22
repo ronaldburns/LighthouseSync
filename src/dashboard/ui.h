@@ -6,7 +6,7 @@
 
 namespace lhs::ui {
 
-enum Page { kOverview, kStations, kTracking, kSettings, kUpdates, kCameras, kDiagnostics, kLog, kPageCount };
+enum Page { kOverview, kStations, kDevices, kTracking, kSettings, kUpdates, kCameras, kDiagnostics, kLog, kPageCount };
 
 struct View {
   int page = kOverview;
@@ -27,5 +27,15 @@ void Draw(Model &m, View &v, Actions &a);
 
 // "owner/name", as GitHub allows them
 bool ValidRepo(const char *s);
+
+// openhouse is SteamVR's lighthouse driver now
+bool Openhouse(const Model &m);
+
+// Prop_ControllerType ("vive_tracker_left_foot") as a name ("Left foot tracker")
+std::string TrackerRole(const std::string &type);
+// a firmware version as people compare it: Valve's are the second they were built ("2018-11-09"), others a number. From
+// the driver's text ("1541806442 RUNNER-WATCHMAN$... FPGA 531...") when it gives no number. "" when there's none
+std::string FirmwareText(uint64_t version, const std::string &text);
+std::string HardwareText(const std::string &revision);  // "product 129 rev 1.5.9 lot 2000/0/0 0": "1.5.9"
 
 }  // namespace lhs::ui

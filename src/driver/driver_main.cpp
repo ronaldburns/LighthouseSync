@@ -331,6 +331,7 @@ class Provider : public vr::IServerTrackedDeviceProvider {
     g_gravity->SetRecord([](double t, const std::string &s) { if (g_sync) g_sync->Rec(t, "%s", s.c_str()); });
     g_rel = std::make_unique<Relations>(dir_, [](const std::string &s) { Log(s); });
     room_ = std::make_unique<OpenhouseRoom>(dir_ + "\\openhouse_room", [](const std::string &s) { Log(s); });
+    room_->on_state = [](double now, const OpenhouseRoom::State &s) { if (g_sync) lhs::OnRoom(now, s, *g_sync); };
     link_ = std::make_unique<HeadsetLink>(
         g_sync.get(), [](const std::string &s) { Log(s); },
         [](double t, const std::string &s) { if (g_sync) g_sync->Rec(t, "%s", s.c_str()); });
