@@ -185,7 +185,9 @@ void OnDots(const Sync::DotFrame &f) {
     a.y = (float)(a.in_view ? y + 0.5 : n > 0 ? c.y / n : -1);
   }
   int64_t n = g_d->n;
-  for (const auto &b : f.dots) {
+  for (size_t di = 0; di < f.dots.size(); di++) {
+    const auto &b = f.dots[di];
+    const bool lamp = di < f.lamp.size() && f.lamp[di];
     LhsDot &o = g_d->ring[n % LHS_DOTS_RING];
     const int npx = b[2], peak = b[3];
     auto s16 = [](int q) { return (int16_t)std::clamp(q, 0, 32767); };
@@ -197,7 +199,7 @@ void OnDots(const Sync::DotFrame &f) {
     o.peak = s16(peak);
     o.cam = (int8_t)f.cam;
     o.station = -1;
-    o.kind = npx > kMaxPx ? LHS_DOT_LAMP : peak >= kBright ? LHS_DOT_LIGHT : LHS_DOT_DIM;
+    o.kind = npx > kMaxPx || lamp ? LHS_DOT_LAMP : peak >= kBright ? LHS_DOT_LIGHT : LHS_DOT_DIM;
     // the same rays, gate and size check as the solver's (Sync::Use, Solver::Support)
     V3 at, d, at1, d1, at2, d2;
     const double x = b[0] / 10.0 - 0.5, y = b[1] / 10.0 - 0.5;
@@ -209,7 +211,7 @@ void OnDots(const Sync::DotFrame &f) {
       if (f.optics->Ray(f.cam, x + 1, y, at1, d1) && f.optics->Ray(f.cam, x, y + 1, at2, d2)) sr = npx * norm(cross(d1 - d, d2 - d));
       int k = 0;
       if (!g_placed.empty()) Solver::Nearest(g_placed, g_facing, eye, D, k, off);
-      if (npx <= kMaxPx && off < Solver::INLIER && FromStation(sr, g_placed[k], eye, f.dot_size)) {
+      if (npx <= kMaxPx && !lamp && off < Solver::INLIER && FromStation(sr, g_placed[k], eye, f.dot_size)) {
         o.kind = LHS_DOT_STATION;
         o.station = (int8_t)k;
         V3 to = g_placed[k] - eye;

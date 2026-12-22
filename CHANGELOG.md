@@ -6,8 +6,9 @@ What LighthouseSync changed, newest first. The first two numbers of a version ar
 
 **New**
 
-- **Base stations on the floor count too (Steam Frame).** All four of the headset's tracking cameras are used now, not only the two upper ones.
-- **Lamps and glints are told apart by rhythm.** A 2.0 base station blinks as its rotor turns, while a lamp or its reflection stays lit, so steady lights are left out.
+- **Trackers no longer hop when SteamVR moves a base station.** SteamVR corrects its base stations' places now and then, and every tracker jumps with them: 11 cm in one recording, for up to a second. That's now corrected within a few milliseconds.
+- **The alignment survives a jump of the headset's own tracking (Steam Frame).** If the headset's space suddenly moves, the trackers move with it right away. The alignment used to start over, which could leave trackers off for 10 seconds or more. If the headset had only lost its place for a moment, LighthouseSync notices and leaves the alignment alone. Tested with jumps added to a real recording.
+- **Lamps are left out more reliably (Steam Frame, 2.0 base stations).** A base station is lit in only some of a camera's pictures. A light that's in nearly every one is a lamp or its reflection. In simulated rooms full of lamps, wrong alignments went from more than half of the runs to none.
 - **A Devices page.** Battery, dongle, firmware and the last five minutes of tracking for each tracker and controller, the status of each dongle, and whether each base station is used, or why not.
 - **OpenHouse works.** LighthouseSync notices by itself whether SteamVR's own lighthouse driver or OpenHouse is running. With OpenHouse it also shows signal, lost reports, repeaters and more than one dongle. Based on YusufOzmen01's work.
 - **1.0 and 2.0 base stations in one room, with OpenHouse.** Tested with simulated rooms so far, not with real hardware.

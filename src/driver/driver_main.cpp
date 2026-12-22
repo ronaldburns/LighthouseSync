@@ -127,6 +127,7 @@ struct StationPose {
   double q[4];
 };
 static StationPose g_dev[vr::k_unMaxTrackedDeviceCount];
+static HANDLE g_wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);  // a base station moved: the worker needn't sleep on
 static std::atomic<long long> g_hooked{0}, g_moved{0};
 
 static vr::HmdQuaternion_t Mul(const vr::HmdQuaternion_t &a, const vr::HmdQuaternion_t &b) {
@@ -177,6 +178,10 @@ static bool Apply(uint32_t id, vr::DriverPose_t &p) {
     RawPose(p, pos, q);
     double qq = q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z;
     if (qq > 0.9 && qq < 1.1 && std::isfinite(pos[0] + pos[1] + pos[2])) {
+      const double qd = std::fabs(q.w * d.q[0] + q.x * d.q[1] + q.y * d.q[2] + q.z * d.q[3]);
+      if (d.seq.load(std::memory_order_relaxed) &&
+          (norm(V3{pos[0] - d.p[0], pos[1] - d.p[1], pos[2] - d.p[2]}) > kPopFar || 2 * std::acos(std::min(1.0, qd)) * kDeg > kPopTurn))
+        SetEvent(g_wake);
       d.seq.fetch_add(1, std::memory_order_acq_rel);
       memcpy(d.p, pos, sizeof pos);
       d.q[0] = q.w; d.q[1] = q.x; d.q[2] = q.y; d.q[3] = q.z;
@@ -735,7 +740,7 @@ class Provider : public vr::IServerTrackedDeviceProvider {
         overlay_started_ = true;
         LaunchOverlay();
       }
-      Sleep(50);
+      if (WaitForSingleObject(g_wake, 50) == WAIT_OBJECT_0) Sleep(2);  // SteamVR moves them one after the other
     }
   }
 };

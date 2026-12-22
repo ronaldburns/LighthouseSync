@@ -1,6 +1,7 @@
 #include "sync.h"
 
 #include <algorithm>
+#include <numeric>
 #include <cctype>
 #include <cstdarg>
 #include <cstring>
@@ -456,9 +457,62 @@ static bool PoseJump(const PoseS &a, const PoseS &b, bool *rot = nullptr, bool *
 // break: the Quest may have moved its space under the older sightings.
 static constexpr double kBrkSettle = 0.2, kBrkSpan = 0.12, kBrkSlack = 0.05, kBrkStall = 0.05, kBrkBefore = 0.15;
 
+static bool Inv3(const M3 &a, M3 &o);
+
+void PoseHist::Watch(const PoseS &s) {
+  constexpr int K = kJumpPoses, N1 = 2 * K + 1;  // steps: K, the one looked at, K
+  if (!last_.empty() && s.t <= last_.back().t) return;
+  last_.push_back(s);
+  if ((int)last_.size() > N1 + 1) last_.pop_front();
+  if ((int)last_.size() < N1 + 1) return;
+  double m[N1], dt[N1];
+  V3 v[N1], w[N1];  // m/s, rad/s
+  const double mid = (last_[K].t + last_[K + 1].t) / 2;
+  for (int i = 0; i < N1; i++) {
+    const PoseS &a = last_[i], &b = last_[i + 1];
+    dt[i] = b.t - a.t;
+    if (dt[i] > kJumpStep) return;
+    m[i] = ((a.t + b.t) / 2 - mid) * 100;
+    v[i] = (b.p - a.p) * (1 / dt[i]);
+    Quat d = b.q * Quat{a.q.w, -a.q.x, -a.q.y, -a.q.z};
+    if (d.w < 0) d = {-d.w, -d.x, -d.y, -d.z};
+    const V3 u{d.x, d.y, d.z};
+    const double n = norm(u);
+    w[i] = n > 1e-12 ? u * (2 * std::atan2(n, d.w) / n / dt[i]) : V3{};
+  }
+  // the head's own motion there: a parabola through the other steps' speeds
+  M3 A, Ai;
+  for (int r = 0; r < 3; r++)
+    for (int k = 0; k < 3; k++) {
+      A.m[r][k] = 0;
+      for (int i = 0; i < N1; i++)
+        if (i != K) A.m[r][k] += std::pow(m[i], r + k);
+    }
+  if (!Inv3(A, Ai)) return;
+  auto off = [&](const V3 *y, double &noise) {  // the step looked at, less that; noise: how far the others are off it
+    V3 s0{}, s1{}, s2{};
+    for (int i = 0; i < N1; i++)
+      if (i != K) { s0 += y[i]; s1 += y[i] * m[i]; s2 += y[i] * (m[i] * m[i]); }
+    auto co = [&](int r) { return s0 * Ai.m[r][0] + s1 * Ai.m[r][1] + s2 * Ai.m[r][2]; };
+    const V3 a = co(0), b = co(1), q = co(2);
+    double e = 0;
+    for (int i = 0; i < N1; i++)
+      if (i != K) { V3 r = y[i] - a - b * m[i] - q * (m[i] * m[i]); e += dot(r, r); }
+    noise = std::sqrt(e / (2 * K)) * dt[K];
+    return (y[K] - a) * dt[K];
+  };
+  double np, nr;
+  const V3 dp = off(v, np), dr = off(w, nr);
+  const double yaw = dr.y;
+  if (norm(dp) < std::max(kJumpFar, kJumpNoise * np) && std::fabs(yaw) * kDeg < std::max(kJumpTurn, kJumpNoise * nr * kDeg)) return;
+  const PoseS &b = last_[K + 1];
+  shifts_.push_back({b.t, yaw, b.p - dp, b.p});
+}
+
 void PoseHist::Add(double t, const Quat &q, V3 p) {
   std::lock_guard<std::mutex> g(m_);
   PoseS s{t, q, p};
+  if (follow_) Watch(s);
   if (i_) {
     const PoseS &l = ring_[(i_ - 1) % N];
     if (t - l.t <= 0) return;  // poses must move forward in time
@@ -853,6 +907,56 @@ void Frame::Reset() {
   left_.clear();
 }
 
+// ================================================================ lamps
+void Lamps::Frame(int cam, double t, const std::vector<V3> &O, const std::vector<V3> &D, const std::vector<uint64_t> &id,
+                  std::vector<char> &lamp, std::vector<uint64_t> &late) {
+  Cam &c = cams_[cam];
+  c.f++;
+  lamp.assign(D.size(), 0);
+  c.l.erase(std::remove_if(c.l.begin(), c.l.end(), [&](const Light &l) { return t - l.t > kGap || t < l.t; }), c.l.end());
+  // each spot to the light it's nearest to, the nearest pairs first
+  struct Pair { double a; size_t i, l; };
+  std::vector<Pair> pr;
+  for (size_t k = 0; k < c.l.size(); k++) {
+    const Light &l = c.l[k];
+    const double dt = t - l.t, walk = std::atan(norm(O.empty() ? V3{} : O[0] - l.O) / 1.5) * kDeg;
+    V3 d = l.D + l.turn * std::min(dt, 0.1);
+    d = d * (1 / norm(d));
+    for (size_t i = 0; i < D.size(); i++) {
+      const double a = std::acos(std::max(-1.0, std::min(1.0, dot(d, D[i])))) * kDeg;
+      if (a < kNear + walk) pr.push_back({a, i, k});
+    }
+  }
+  std::sort(pr.begin(), pr.end(), [](const Pair &a, const Pair &b) { return a.a < b.a; });
+  std::vector<int> of(D.size(), -1);
+  std::vector<char> taken(c.l.size(), 0);
+  for (const Pair &p : pr)
+    if (of[p.i] < 0 && !taken[p.l]) { of[p.i] = (int)p.l; taken[p.l] = 1; }
+  for (size_t i = 0; i < D.size(); i++) {
+    if (of[i] < 0) {
+      of[i] = (int)c.l.size();
+      c.l.push_back({});
+      c.l.back().D = D[i];
+      c.l.back().t = t;
+    }
+    Light &l = c.l[of[i]];
+    const double dt = t - l.t;
+    if (dt > 0 && dt < 0.12) l.turn = l.turn * 0.5 + (D[i] - l.D) * (0.5 / dt);
+    else if (dt > 0) l.turn = V3{};
+    l.O = O[i];
+    l.D = D[i];
+    l.t = t;
+    l.hits.push_back({t, c.f, id[i]});
+    while (t - l.hits.front().t > kSpan) l.hits.pop_front();
+    const long n = l.hits.back().f - l.hits.front().f + 1;
+    if (!l.lamp && n >= kFrames && l.hits.size() >= kShare * n) {
+      l.lamp = true;
+      for (const Hit &h : l.hits) late.push_back(h.id);
+    }
+    lamp[i] = l.lamp;
+  }
+}
+
 // ================================================================ solver
 Solver::Solver(LogFn log, uint64_t seed, std::map<std::string, V3> fix)
     : fix_(std::move(fix)), log_(std::move(log)), rng_(seed) {}
@@ -867,7 +971,9 @@ void Solver::Reset(const X4 &x) {
 
 void Solver::Clear() {
   std::lock_guard<std::mutex> g(m_);
-  rt_.clear(); rg_.clear(); ro_.clear(); rd_.clear(); rc_.clear(); rb_.clear(); ra_.clear();
+  rt_.clear(); rg_.clear(); ro_.clear(); rd_.clear(); rc_.clear(); rb_.clear(); ra_.clear(); ri_.clear();
+  shifts_.clear(); undo_.clear();
+  other_t_ = -1e18;
   frames_.clear();
   has_x_ = has_anchor_ = has_acq_x_ = false;
   x_ = anchor_ = acq_x_ = X4{};
@@ -884,18 +990,122 @@ void Solver::Clear() {
   held_t_ = -1e18;
 }
 
-void Solver::Add(double t, V3 o, V3 d, double gt, int cam, bool bright, double sr) {
+void Solver::Add(double t, V3 o, V3 d, double gt, int cam, bool bright, double sr, uint64_t id) {
   std::lock_guard<std::mutex> g(m_);
+  for (auto &s : shifts_)
+    if (t < s.t) { o = s.Move(o); d = Ry(s.yaw) * d; }
+  ri_.push_back(id);
   rt_.push_back(t); ro_.push_back(o); rd_.push_back(d); rg_.push_back(gt); rc_.push_back(cam); rb_.push_back(bright);
   ra_.push_back((float)sr);
 }
 
+void Solver::Drop(const std::vector<uint64_t> &ids) {
+  std::lock_guard<std::mutex> g(m_);
+  for (uint64_t id : ids) {
+    size_t j = std::lower_bound(ri_.begin(), ri_.end(), id) - ri_.begin();
+    if (j >= ri_.size() || ri_[j] != id) continue;
+    rt_.erase(rt_.begin() + j); ro_.erase(ro_.begin() + j); rd_.erase(rd_.begin() + j); rg_.erase(rg_.begin() + j);
+    rc_.erase(rc_.begin() + j); rb_.erase(rb_.begin() + j); ra_.erase(ra_.begin() + j); ri_.erase(ri_.begin() + j);
+  }
+}
+
+X4 Solver::Moved(const X4 &x, const PoseHist::Shift &s) {
+  const V3 t = s.Move({x[1], x[2], x[3]});
+  return {Wrap(x[0] + s.yaw), t.x, t.y, t.z};
+}
+
+void Solver::MoveOlder(const PoseHist::Shift &s) {
+  const M3 R = Ry(s.yaw);
+  for (size_t i = 0; i < rt_.size() && rt_[i] < s.t; i++) { ro_[i] = s.Move(ro_[i]); rd_[i] = R * rd_[i]; }
+  for (auto &f : frames_)
+    if (f.t < s.t) { f.o = s.Move(f.o); f.R = R * f.R; }
+}
+
+void Solver::ShiftHeights(double dy) {
+  int d = (int)std::lround(dy / kHeightBin);
+  if (!d) return;
+  std::map<int, double> h;
+  for (auto &kv : held_h_) h[kv.first + d] = kv.second;
+  held_h_.swap(h);
+}
+
+static int Sum(const std::vector<int> &n) { return std::accumulate(n.begin(), n.end(), 0); }
+
+Solver::Jump Solver::Follow(const PoseHist::Shift &s) {
+  const bool tell = has_x_ && (norm(s.to - s.from) >= kTellFar || std::fabs(s.yaw) * kDeg >= kTellTurn);
+  if (tell) {
+    std::vector<std::string> keys;
+    std::vector<V3> S, Z;
+    Stations(keys, S, Z);
+    int is = 0, was = 0;
+    for (int w = 1; w <= kJumpLook && is + was < kJumpSee && !S.empty(); w++) {
+      std::vector<int> a, b;
+      Rays r = GetRays(std::max(s.t - w, since_));
+      Support(x_, S, Z, r, INLIER, a);
+      Support(Moved(x_, s.Back()), S, Z, r, INLIER, b);
+      is = Sum(a);
+      was = Sum(b);
+    }
+    other_t_ = s.t;
+    const bool lost = was >= kJumpSee && was > 2 * is, moved = is >= kJumpSee && is > 2 * was;
+    if (lost || (!moved && std::fabs(s.yaw) * kDeg < kTellGyro)) {
+      other_ = Moved(x_, s);
+      undo_.clear();
+      return lost ? kLost : kUnclear;
+    }
+  }
+  if (other_t_ > -1e18) {
+    if (undo_.empty()) other_ = x_;
+    undo_.push_back(s);
+  }
+  {
+    std::lock_guard<std::mutex> g(m_);
+    MoveOlder(s);
+    shifts_.push_back(s);
+    while (shifts_.front().t < s.t - kKeep) shifts_.erase(shifts_.begin());
+  }
+  x_ = Moved(x_, s);
+  anchor_ = Moved(anchor_, s);
+  acq_x_ = Moved(acq_x_, s);
+  ShiftHeights(s.to.y - s.from.y);
+  return kMoved;
+}
+
+void Solver::CheckFollowed(double now, const std::vector<V3> &S, const std::vector<V3> &Z) {
+  if (other_t_ <= -1e18) return;
+  Rays r = GetRays(other_t_);
+  std::vector<int> a, b;
+  Support(x_, S, Z, r, INLIER, a);
+  Support(other_, S, Z, r, INLIER, b);
+  const int is = Sum(a), other = Sum(b);
+  if (other >= 6 && other > 2 * is + 3) {
+    log_(Fmt("%s: %d sightings since the jump say so, %d the other way", undo_.empty() ? "the headset's space moved after all"
+             : "the headset had found its place again, its space didn't move", other, is));
+    {
+      std::lock_guard<std::mutex> g(m_);
+      for (size_t i = undo_.size(); i--;) {
+        MoveOlder(undo_[i].Back());
+        for (size_t k = 0; k < shifts_.size(); k++)
+          if (shifts_[k].t == undo_[i].t) { shifts_.erase(shifts_.begin() + k); break; }
+      }
+    }
+    for (auto &s : undo_) ShiftHeights(s.from.y - s.to.y);
+    other_t_ = -1e18;
+    undo_.clear();
+    Reset(other_);
+  } else if (now - other_t_ > kTellFor || (is >= 6 && is > 2 * other + 3)) {
+    other_t_ = -1e18;
+    undo_.clear();
+  }
+}
+
 void Solver::Replace(double from, const std::vector<double> &T, const std::vector<V3> &O, const std::vector<V3> &D,
                      const std::vector<double> &G, const std::vector<int> &C, const std::vector<char> &B,
-                     const std::vector<float> &A) {
+                     const std::vector<float> &A, const std::vector<uint64_t> &I) {
   std::lock_guard<std::mutex> g(m_);
   size_t j = std::lower_bound(rt_.begin(), rt_.end(), from) - rt_.begin();
   rt_.resize(j); ro_.resize(j); rd_.resize(j); rg_.resize(j); rc_.resize(j); rb_.resize(j); ra_.resize(j);
+  ri_.resize(j);
   rt_.insert(rt_.end(), T.begin(), T.end());
   ro_.insert(ro_.end(), O.begin(), O.end());
   rd_.insert(rd_.end(), D.begin(), D.end());
@@ -903,6 +1113,10 @@ void Solver::Replace(double from, const std::vector<double> &T, const std::vecto
   rc_.insert(rc_.end(), C.begin(), C.end());
   rb_.insert(rb_.end(), B.begin(), B.end());
   ra_.insert(ra_.end(), A.begin(), A.end());
+  ri_.insert(ri_.end(), I.begin(), I.end());
+  for (; j < rt_.size(); j++)
+    for (auto &s : shifts_)
+      if (rt_[j] < s.t) { ro_[j] = s.Move(ro_[j]); rd_[j] = Ry(s.yaw) * rd_[j]; }
 }
 
 void Solver::SetChannel(const std::string &serial, int channel) {
@@ -913,6 +1127,8 @@ void Solver::SetChannel(const std::string &serial, int channel) {
 void Solver::AddFrame(double t, double gt, int cam, V3 o, const M3 &R) {
   std::lock_guard<std::mutex> g(m_);
   frames_.push_back({t, gt, cam, o, R});
+  for (auto &s : shifts_)
+    if (t < s.t) { frames_.back().o = s.Move(frames_.back().o); frames_.back().R = Ry(s.yaw) * frames_.back().R; }
   while (frames_.front().t < t - kKeep) frames_.pop_front();
 }
 
@@ -941,6 +1157,7 @@ Solver::Rays Solver::GetRays(double t0) {
     rc_.erase(rc_.begin(), rc_.begin() + j);
     rb_.erase(rb_.begin(), rb_.begin() + j);
     ra_.erase(ra_.begin(), ra_.begin() + j);
+    ri_.erase(ri_.begin(), ri_.begin() + j);
   }
   Rays r;
   size_t j = std::lower_bound(rt_.begin(), rt_.end(), t0) - rt_.begin();
@@ -1668,6 +1885,8 @@ void Solver::CheckMirror(X4 &best, int &bs, const std::vector<V3> &S, const std:
 
 // the HMD pose stream broke: the Quest's space may have changed under the older sightings (boundary reset)
 void Solver::PoseBreak(double t, double dy) {
+  undo_.clear();
+  if (t > other_t_) other_t_ = -1e18;  // another jump than Follow's
   brk_ = since_ = std::max(since_, t);
   last_acq_ = -1e18;
   has_acq_x_ = false;
@@ -1678,12 +1897,7 @@ void Solver::PoseBreak(double t, double dy) {
     held_t_ = -1e18;
     return;
   }
-  int d = (int)std::lround(dy / kHeightBin);
-  if (d) {
-    std::map<int, double> h;
-    for (auto &kv : held_h_) h[kv.first + d] = kv.second;
-    held_h_.swap(h);
-  }
+  ShiftHeights(dy);
 }
 
 // ================================================================ station identity
@@ -2197,6 +2411,7 @@ StepStat Solver::Step(double /*now*/) {
   StepStat st;
   std::vector<double> sz;  // sr * m
   int big = 0;
+  if (!S.empty() && has_x_) CheckFollowed(now, S, Z);
   if (!S.empty() && has_x_) {
     Rays r = GetRays(std::max(now - WIN, since_));
     if (r.size()) {
@@ -2463,8 +2678,15 @@ void Solver::Relevel(const X4 &x) {
 }
 
 // ================================================================ timing
-void Timing::Record(double tg, V3 od, V3 dd, double hg, int cam, bool bright, double sr) {
-  rec_.push_back({tg, od, dd, hg, cam, bright, (float)sr});
+void Timing::Drop(const std::vector<uint64_t> &ids) {
+  for (uint64_t id : ids) {
+    auto it = std::lower_bound(rec_.begin(), rec_.end(), id, [](const Rec &r, uint64_t i) { return r.id < i; });
+    if (it != rec_.end() && it->id == id) rec_.erase(it);
+  }
+}
+
+void Timing::Record(double tg, V3 od, V3 dd, double hg, int cam, bool bright, double sr, uint64_t id) {
+  rec_.push_back({tg, od, dd, hg, cam, bright, (float)sr, id});
   while (!rec_.empty() && (rec_.front().tg < tg - 120 || rec_.size() > 20000)) rec_.pop_front();
 }
 
@@ -2712,6 +2934,7 @@ void Sync::Retime(double old_e, double new_e) {
   std::vector<int> C;
   std::vector<char> B;
   std::vector<float> A;
+  std::vector<uint64_t> I;
   for (auto &r : rec) {
     double t = r.tg - new_e, w;
     M3 R;
@@ -2724,8 +2947,9 @@ void Sync::Retime(double old_e, double new_e) {
     C.push_back(r.cam);
     B.push_back(r.bright);
     A.push_back(r.sr);
+    I.push_back(r.id);
   }
-  solver_.Replace(rec.front().tg - old_e, T, O, D, G, C, B, A);
+  solver_.Replace(rec.front().tg - old_e, T, O, D, G, C, B, A, I);
 }
 
 static std::string Join(const std::string &dir, const char *name) {
@@ -2853,6 +3077,9 @@ bool Sync::SetCalibration(const std::string &json, std::string *err) {
   std::lock_guard<std::mutex> g(net_);
   if (!optics_.Load(json, err)) return false;
   have_optics_ = true;
+  // the Steam Frame's poses come at a steady 170 a second; a streamed Quest's come late, early and stale, too rough to
+  // measure a jump by
+  poses_.FollowJumps(optics_.headset() == Optics::kFrame);
   std::string left_out = optics_.Unused();
   if (!left_out.empty()) log_("cameras " + left_out + " left out: they look down, the base stations hang above");
   // a Quest's frame period is one of two, the other headsets' are learned from their frames
@@ -2869,6 +3096,7 @@ void Sync::HeadsetReset() {
   grid_ = FrameGrid(grid_quest_);
   grid_logged_.clear();
   waiting_.clear();
+  lamps_.Clear();
   newest_.clear();
   alike_.clear();
   copy_of_.clear();
@@ -3204,8 +3432,31 @@ void Sync::Use(const Shot &f) {
   M3 R; V3 p;
   double w;
   if (!poses_.At(t, R, p) || !poses_.Speed(t, w)) { spots_.other += nb; return; }
+  std::vector<uint64_t> ids;  // each spot's
+  std::vector<char> lamp(nb, 0);
+  for (int i = 0; i < nb; i++) ids.push_back(++spot_id_);
+  if (rotors_ && optics_.headset() == Optics::kFrame) {
+    std::vector<V3> O, D;
+    std::vector<uint64_t> oi, late;
+    std::vector<int> at;
+    std::vector<char> is;
+    for (int i = 0; i < nb; i++) {
+      V3 o, d;
+      if (bl[i].npx > kMaxPx || !optics_.Ray(cam, bl[i].x10 / 10.0 - 0.5, bl[i].y10 / 10.0 - 0.5, o, d)) continue;
+      O.push_back(p + R * o);
+      D.push_back(R * d);
+      oi.push_back(ids[i]);
+      at.push_back(i);
+    }
+    lamps_.Frame(cam, t, O, D, oi, is, late);
+    for (size_t i = 0; i < at.size(); i++) lamp[at[i]] = is[i];
+    if (!late.empty()) {
+      solver_.Drop(late);
+      timing_.Drop(late);
+    }
+  }
   if (on_dots) {
-    DotFrame s{f.pc, cam, R, p, &optics_, solver_.dot_size(), {}};
+    DotFrame s{f.pc, cam, R, p, &optics_, solver_.dot_size(), {}, lamp};
     for (const Spot &b : bl) s.dots.push_back({b.x10, b.y10, b.npx, b.peak});
     on_dots(s);
   }
@@ -3230,16 +3481,17 @@ void Sync::Use(const Shot &f) {
   M3 Rc;
   V3 tc;
   if (have_lag && w <= kWmax && optics_.Pose(cam, Rc, tc)) solver_.AddFrame(t, hg, cam, p + R * tc, R * Rc);
-  for (const Spot &b : bl) {
+  for (int i = 0; i < nb; i++) {
+    const Spot &b = bl[i];
     int x10 = b.x10, y10 = b.y10, npx = b.npx;
-    if (npx > kMaxPx) { spots_.big++; continue; }
+    if (npx > kMaxPx || lamp[i]) { spots_.big++; continue; }
     V3 o, d, o1, d1, o2, d2;
     if (!optics_.Ray(cam, x10 / 10.0 - 0.5, y10 / 10.0 - 0.5, o, d)) { spots_.other++; continue; }
     double sr = 0;
     if (optics_.Ray(cam, x10 / 10.0 + 0.5, y10 / 10.0 - 0.5, o1, d1) &&
         optics_.Ray(cam, x10 / 10.0 - 0.5, y10 / 10.0 + 0.5, o2, d2))
       sr = npx * norm(cross(d1 - d, d2 - d));
-    if (have_lag && cfg_.learn_timing) timing_.Record(grid_pc, o, d, hg, cam, b.peak >= kBright, sr);
+    if (have_lag && cfg_.learn_timing) timing_.Record(grid_pc, o, d, hg, cam, b.peak >= kBright, sr, ids[i]);
     if (g_ray_dump) {
       V3 O = p + R * o, D = R * d;
       fprintf(g_ray_dump, "R %.6f %d %.6f %.6f %.6f %.7f %.7f %.7f %.6f %.6f %.6f %.1f %d\n", t, cam, O.x, O.y, O.z, D.x,
@@ -3247,7 +3499,7 @@ void Sync::Use(const Shot &f) {
     }
     if (w > kWmax) { spots_.fast++; continue; }
     bool bright = b.peak >= kBright;
-    solver_.Add(t, p + R * o, R * d, hg, cam, bright, sr);  // dim ones too: they tell when the room is too light
+    solver_.Add(t, p + R * o, R * d, hg, cam, bright, sr, ids[i]);  // dim ones too: they tell when the room is too light
     if (bright || solver_.starved()) spots_.used++;
     else spots_.dim++;
   }
@@ -3536,12 +3788,81 @@ static bool TwoFit(bool has_x, const StepStat &st) {
   return c.size() >= 2 && c[c.size() - 2] >= 10;
 }
 
+void Sync::RecordStations(double now, const std::map<std::string, std::pair<V3, M3>> &raw) {
+  last_s_ = now;
+  for (auto &kv : raw) {
+    V3 p;
+    M3 R;
+    frame_.Unlevelled(kv.second.first, kv.second.second, p, R);
+    Quat q = ToQuat(R);
+    int ch = 0;
+    {
+      std::lock_guard<std::mutex> g(raw_m_);
+      auto c = channels_.find(kv.first);
+      if (c != channels_.end()) ch = c->second;
+    }
+    Rec(now, "S %s %.5f %.5f %.5f %.5f %.5f %.5f %.5f %d", kv.first.c_str(), p.x, p.y, p.z, q.w, q.x, q.y, q.z, ch);
+  }
+}
+
+// worn and held lighthouse devices, in the reference frame like the stations (before the level)
+void Sync::RecordBodies() {
+  if (!recording_) return;
+  std::deque<BodyS> nb;
+  {
+    std::lock_guard<std::mutex> g(body_m_);
+    nb.swap(body_new_);
+  }
+  for (const BodyS &e : nb) {
+    V3 p;
+    M3 R;
+    frame_.Unlevelled(e.p, M3(), p, R);
+    Rec(e.t, "B %d %.4f %.4f %.4f", e.dev, p.x, p.y, p.z);
+  }
+}
+
+// SteamVR re-solves its base stations now and then, and turns its lighthouse universe with the one it hangs it on:
+// every lighthouse device then jumps, 11 cm in a recording, in one pose
+bool Sync::StationsMoved() {
+  std::lock_guard<std::mutex> g(raw_m_);
+  for (auto &kv : raw_) {
+    auto o = stepped_.find(kv.first);
+    if (o == stepped_.end()) continue;
+    if (norm(kv.second.first - o->second.first) > kPopFar || RotDeg(kv.second.second * T(o->second.second)) > kPopTurn) return true;
+  }
+  return false;
+}
+
 Transform Sync::Tick(double now) {
   ApplyHeadset();
+  for (const PoseHist::Shift &s : poses_.TakeShifts()) {
+    const std::string what = Fmt("the headset's poses jumped %.1f cm and %.2f deg: ", norm(s.to - s.from) * 100, s.yaw * kDeg);
+    const Solver::Jump j = solver_.Follow(s);
+    if (j == Solver::kMoved) {
+      applied_ = Solver::Moved(applied_, s);
+      log_(what + "its space moved, followed");
+    } else {
+      const bool far = norm(s.to - s.from) > kBrkFar || std::fabs(s.yaw) * kDeg > kBrkTurn;
+      log_(what + (j == Solver::kLost ? "it had lost its place and found it again" : "too few sightings to tell why") +
+           (far ? ". The older sightings go, acquiring" : ""));
+      if (far) solver_.PoseBreak(s.t, j == Solver::kLost ? 0 : NAN);
+    }
+    followed_ = s.t;
+  }
+  if (now - last_step_ < 1.0 && StationsMoved()) {  // the frame now, which is quick; the rest at the next step
+    RecordBodies();  // those from before the move, in the frame they were in
+    {
+      std::lock_guard<std::mutex> g(raw_m_);
+      stepped_ = raw_;
+    }
+    frame_.Update(stepped_);
+    RecordStations(now, stepped_);
+  }
   if (now - last_step_ >= 1.0) {
     last_step_ = now;
     bool broke = false;
     int b = poses_.brk_id();
+    if (b != brk_seen_ && poses_.brk_t() == followed_) brk_seen_ = b;  // dealt with above
     if (b != brk_seen_) {
       brk_seen_ = b;
       broke = true;
@@ -3577,6 +3898,13 @@ Transform Sync::Tick(double now) {
       raw = raw_;
       chans = channels_;
     }
+    stepped_ = raw;
+    bool rotors = !raw.empty();
+    for (auto &kv : raw) {
+      auto ch = chans.find(kv.first);
+      rotors = rotors && ch != chans.end() && RotorPeriod(ch->second) > 0;
+    }
+    rotors_ = rotors;
     for (auto &kv : chans) solver_.SetChannel(kv.first, kv.second);
     if (!sfile_.loaded && !raw.empty()) {  // first run: pin the reference frame to the station at SteamVR's origin
       auto best = raw.begin();
@@ -3633,28 +3961,9 @@ Transform Sync::Tick(double now) {
       V3 p; M3 R;
       frame_.Apply(kv.second.first, kv.second.second, p, R);
       solver_.SetStation(kv.first, p, R);
-      if (now - last_s_ >= 10) {
-        frame_.Unlevelled(kv.second.first, kv.second.second, p, R);
-        Quat q = ToQuat(R);
-        auto c = chans.find(kv.first);
-        Rec(now, "S %s %.5f %.5f %.5f %.5f %.5f %.5f %.5f %d", kv.first.c_str(), p.x, p.y, p.z, q.w, q.x, q.y, q.z,
-            c == chans.end() ? 0 : c->second);
-      }
     }
-    if (now - last_s_ >= 10 && !raw.empty()) last_s_ = now;
-    if (recording_) {  // worn and held lighthouse devices, in the reference frame like the stations (before the level)
-      std::deque<BodyS> nb;
-      {
-        std::lock_guard<std::mutex> g(body_m_);
-        nb.swap(body_new_);
-      }
-      for (const BodyS &e : nb) {
-        V3 p;
-        M3 R;
-        frame_.Unlevelled(e.p, M3(), p, R);
-        Rec(e.t, "B %d %.4f %.4f %.4f", e.dev, p.x, p.y, p.z);
-      }
-    }
+    if (now - last_s_ >= 10 && !raw.empty()) RecordStations(now, raw);
+    RecordBodies();
     {
       std::vector<std::string> keys;
       std::vector<V3> S, Z;

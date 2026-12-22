@@ -3,8 +3,8 @@
 // (anyone may query a queue), the buffers themselves from the questlhsync_frame driver in the Frame's vrserver (see
 // frame/driver/xrfds.cpp). Every new frame: its mean (exposure class), and on short-exposure frames (the controller
 // LED frames, 8.4 ms after each long one, every 30 ms) the saturated blobs, then dimmer ones. Only the short frames are
-// reported: ~135 lines a second where all frames were ~270. The driver on the PC tells the base stations' dots from the
-// lamps and glints the lower pair sees more of. Lines on stdout:
+// reported, and only of the cameras lhsyncd names (the two upper ones, which see the base stations): ~67 lines a second
+// where all frames of all four cameras were ~270. Lines on stdout:
 //   F cam seq t_us mean nblobs [x y npx peak]...   t: the frame's own timestamp on CLOCK_MONOTONIC, mean * 10,
 //                                                  x y in pixels * 10 (pixel centres at .5)
 //   T t_us scans n scan_us u torn n polls n lag_us l   once a second

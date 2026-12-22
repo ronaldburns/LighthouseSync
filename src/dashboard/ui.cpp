@@ -2069,7 +2069,7 @@ void PageCameras(Model &m, View &v, Actions &) {
     CardsEnd();
   }
   if (!unread.empty())
-    Wrapped(F("Not read: camera%s %s, aimed below where base stations hang.", nunread > 1 ? "s" : "", unread.c_str()).c_str(), col::faint, kSmall + 0.5f);
+    Wrapped(F("Not read: camera%s %s, which hardly ever see%s a base station.", nunread > 1 ? "s" : "", unread.c_str(), nunread > 1 ? "" : "s").c_str(), col::faint, kSmall + 0.5f);
 }
 
 void FunnelRow(const char *label, int64_t n, int64_t of, ImU32 tone) {

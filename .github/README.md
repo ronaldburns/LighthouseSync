@@ -7,8 +7,8 @@ the lighthouse space aligned with the headset's while you play.
 
 LighthouseSync is a fork of [QuestLHSync](https://github.com/CreoleVR/QuestLHSync)
 by CreoleVR. The alignment comes from QuestLHSync, and the fork follows its
-updates. It adds a full dashboard, base stations on the floor, OpenHouse, base
-station power, one-line installs and automatic updates.
+updates. It adds a full dashboard, steadier trackers, OpenHouse, base station
+power, one-line installs and automatic updates.
 
 ![The Overview page: the headset, the alignment, the base stations and recent activity](../docs/lighthousesync/overview.png)
 
@@ -28,10 +28,11 @@ LighthouseSync is for you if:
 - **You want to know why tracking went wrong.** See which tracker dropped out and
   when, its battery, which dongle it's on, and which lamp or window is confusing
   the cameras.
-- **Some of your base stations are on the floor or a shelf.** On a Steam Frame, all
-  four tracking cameras look for them instead of only the upper two.
-- **Your room has lamps, windows or shiny floors.** Lights that don't blink like a
-  2.0 base station are left out.
+- **Your trackers hop now and then.** SteamVR corrects its base stations' places
+  while you play, and every tracker jumps with them. LighthouseSync takes that out
+  within a few milliseconds.
+- **Your room has lamps or shiny floors.** On a Steam Frame with 2.0 base stations,
+  lights that are always on are left out.
 - **Your base stations get bumped or moved.** A moved one is picked up at its new
   place, without the alignment starting over again and again.
 - **You use OpenHouse, or want to.** It works with that or with SteamVR's own driver,
@@ -68,8 +69,14 @@ Compared with QuestLHSync 1.28:
 | **Installing** | An installer for each device, or by hand | One line for the PC, one for the Steam Frame |
 | **Updating** | The PC's installer offers new versions, and each headset is updated by hand | The PC's dashboard, the Steam Frame by itself, and Magisk on a Quest |
 
-It also has tracking fixes of its own:
+It also has tracking changes of its own:
 
+- When SteamVR moves a base station, trackers stay where they are. They used to jump
+  with it for up to a second, by 11 cm in one recording.
+- When a Steam Frame's own tracking jumps, the alignment follows right away. It used
+  to start over, which could leave trackers off for 10 seconds or more.
+- On a Steam Frame with 2.0 base stations, a light that's in nearly every picture is
+  taken for a lamp, whatever its size.
 - A base station that was moved is placed where SteamVR now measures it. It used
   to be put back at its old place again and again, which reset the alignment.
 - A bad first measurement between two base stations no longer sticks. It could
