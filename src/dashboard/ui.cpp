@@ -1605,7 +1605,8 @@ ImU32 DotColor(int kind) {
   switch (kind) {
     case LHS_DOT_STATION: return col::good;
     case LHS_DOT_LIGHT: return col::warn;
-    case LHS_DOT_LAMP: return col::dim;
+    case LHS_DOT_LAMP:
+    case LHS_DOT_STEADY: return col::dim;
     default: return col::accent;
   }
 }
@@ -1615,11 +1616,12 @@ const char *DotName(int kind) {
     case LHS_DOT_STATION: return "Base station";
     case LHS_DOT_LIGHT: return "Other light";
     case LHS_DOT_LAMP: return "Lamp or window";
+    case LHS_DOT_STEADY: return "Small lamp or glint";
     default: return "Dim light";
   }
 }
 
-// each kind has its own shape too: a ringed dot, a dot, a small ring, a square
+// each kind has its own shape too: a ringed dot, a dot, a small ring, a square, a cross
 void DrawDot(ImDrawList *dl, ImVec2 q, float r, int kind, float a, bool ring = true) {
   ImU32 c = ImGui::GetColorU32(Alpha(DotColor(kind), a));
   switch (kind) {
@@ -1629,6 +1631,12 @@ void DrawDot(ImDrawList *dl, ImVec2 q, float r, int kind, float a, bool ring = t
       break;
     case LHS_DOT_LIGHT: dl->AddCircleFilled(q, r, c, 16); break;
     case LHS_DOT_LAMP: dl->AddRect(ImVec2(q.x - r, q.y - r), ImVec2(q.x + r, q.y + r), c, S(2), 0, S(1.5f)); break;
+    case LHS_DOT_STEADY: {
+      const float n = std::max(S(2.5f), r * 0.8f);
+      dl->AddLine(ImVec2(q.x - n, q.y - n), ImVec2(q.x + n, q.y + n), c, S(1.5f));
+      dl->AddLine(ImVec2(q.x - n, q.y + n), ImVec2(q.x + n, q.y - n), c, S(1.5f));
+      break;
+    }
     default: dl->AddCircle(q, std::max(S(2), r), c, 16, S(1.5f));
   }
 }
@@ -1689,12 +1697,14 @@ void DotLegend(bool aims) {
   float x = p.x, h = Measure("A", g_fonts.body, kSmall).y, W = ImGui::GetContentRegionAvail().x;
   ImDrawList *dl = ImGui::GetWindowDrawList();
   float y = p.y;
-  for (int k = 0; k < (aims ? 5 : 4); k++) {
-    const char *s = k == 4 ? "Where a base station should be" : DotName(k);
+  const int kinds[] = {LHS_DOT_STATION, LHS_DOT_LIGHT, LHS_DOT_DIM, LHS_DOT_STEADY, LHS_DOT_LAMP}, n = 5;
+  for (int i = 0; i < (aims ? n + 1 : n); i++) {
+    const int k = i < n ? kinds[i] : -1;
+    const char *s = k < 0 ? "Where a base station should be" : DotName(k);
     float w = S(20) + Measure(s, g_fonts.body, kSmall).x;
     if (x > p.x && x + w > p.x + W) { x = p.x; y += h + S(6); }
     ImVec2 q(x + S(7), y + h * 0.5f + S(1));
-    if (k == 4) DrawAim(dl, q, S(6), ImGui::GetColorU32(col::text));
+    if (k < 0) DrawAim(dl, q, S(6), ImGui::GetColorU32(col::text));
     else DrawDot(dl, q, k == LHS_DOT_LAMP ? S(4.5f) : S(3.5f), k, 1);
     DrawSmall(dl, ImVec2(x + S(20), y), col::dim, s);
     x += w + S(20);
@@ -1763,7 +1773,7 @@ void CameraCard(const Model &m, const LhsCam &c, float w) {
           DrawDot(dl, q, Size(d.npx), d.kind, 1);
           float dx = q.x - mouse.x, dy = q.y - mouse.y;
           if (dx * dx + dy * dy < best) { best = dx * dx + dy * dy; under = &d; }
-        } else if (d.kind != LHS_DOT_LAMP && cells.Take(q, d.kind)) {  // a lamp's trail would only smear
+        } else if (d.kind != LHS_DOT_LAMP && d.kind != LHS_DOT_STEADY && cells.Take(q, d.kind)) {  // a lamp's trail would only smear
           dl->AddCircleFilled(q, std::max(S(1.2f), Size(d.npx) * 0.6f * f), ImGui::GetColorU32(Alpha(DotColor(d.kind), 0.45f * f * f)), 8);
         }
       }
@@ -1828,7 +1838,10 @@ float Turn(float a) {  // degrees, to -180..180
 // each camera sees
 void AroundCard(const Model &m, View &v, float w) {
   const LhsDotsHead &h = m.cams.head;
-  const float lo = -30, hi = 85;  // elevations shown
+  float lo = -30;  // elevations shown: further down once a camera that looks there sends its spots
+  const float hi = 85;
+  for (int c = 0; c < h.ncam; c++)
+    for (int i = 0; m.now - h.cam[c].t <= 2 && i < h.cam[c].nedge; i++) lo = std::min(lo, std::max(-75.f, h.cam[c].edge[i][1]));
   CardBegin(w);
   CardTitle("Around the headset", "older spots fade out");
   float iw = InnerWidth(), k = iw / 360, ih = (hi - lo) * k;
@@ -1848,9 +1861,9 @@ void AroundCard(const Model &m, View &v, float w) {
   auto Y = [&](float el) { return p.y + (hi - el) * k; };
   for (int a = -180; a < 180; a += 45)
     dl->AddLine(ImVec2(X((float)a), p.y), ImVec2(X((float)a), e.y), ImGui::GetColorU32(Alpha(col::line, 0.5f)), S(1));
-  for (int el = 0; el < hi; el += 30) {
+  for (int el = lo < -45 ? -60 : lo < -30 ? -30 : 0; el < hi; el += 30) {
     dl->AddLine(ImVec2(p.x, Y((float)el)), ImVec2(e.x, Y((float)el)), ImGui::GetColorU32(Alpha(el ? col::line : col::faint, 0.5f)), S(1));
-    DrawSmall(dl, ImVec2(p.x + S(8), Y((float)el) + S(2)), col::faint, el ? F("%d° up", el).c_str() : "Eye level");
+    DrawSmall(dl, ImVec2(p.x + S(8), Y((float)el) + S(2)), col::faint, el ? F("%d° %s", abs(el), el > 0 ? "up" : "down").c_str() : "Eye level");
   }
 
   // the cameras' images: three copies a turn apart, so one across the edge shows on both sides
@@ -1871,10 +1884,10 @@ void AroundCard(const Model &m, View &v, float w) {
       dl->AddPolyline(o.data(), (int)o.size(), ImGui::GetColorU32(Alpha(col::accent, 0.55f)), 0, S(1.5f));
     }
     if (!pole) {
-      float x = 0;
-      for (int i = 0; i < cv.nedge; i++) x += pts[i].x / cv.nedge;
+      float x = 0, el = 0;
+      for (int i = 0; i < cv.nedge; i++) x += pts[i].x / cv.nedge, el += cv.edge[i][1] / cv.nedge;
       x = p.x + fmodf(fmodf(x - p.x, iw) + iw, iw);
-      DrawLabel(dl, ImVec2(x, Y(-12)), 0, p, e, Alpha(col::accent, 0.8f), F("Camera %d", cv.id).c_str());
+      DrawLabel(dl, ImVec2(x, Y(el > 0 ? -12 : -52)), 0, p, e, Alpha(col::accent, 0.8f), F("Camera %d", cv.id).c_str());
     }
   }
 
@@ -1992,13 +2005,15 @@ void PageCameras(Model &m, View &v, Actions &) {
     }
     return;
   }
-  // the Frame's lower pair sends nothing: a line instead of two empty images
+  // a headset part from before 1.28.3 doesn't send the Frame's lower pair: a line instead of two empty images
   std::vector<int> show;
   std::string unread;
   int nunread = 0;
+  bool any = false;
+  for (int i = 0; i < m.ex.ncam && i < LHS_MAX_CAM; i++) any |= m.ex.cam[i].last > 0;
   for (int i = 0; i < m.ex.ncam && i < LHS_MAX_CAM; i++) {
     const LhsCam &c = m.ex.cam[i];
-    if (c.used == 0 && c.last <= 0) unread += (nunread++ ? " and " : "") + std::to_string(c.id);
+    if (any && c.last <= 0) unread += (nunread++ ? " and " : "") + std::to_string(c.id);
     else show.push_back(i);
   }
   float cw = IM_TRUNC((W - gap) / 2);
@@ -2009,7 +2024,7 @@ void PageCameras(Model &m, View &v, Actions &) {
     CardsEnd();
   }
   if (!unread.empty())
-    Wrapped(F("Not read: camera%s %s, aimed below where base stations hang.", nunread > 1 ? "s" : "", unread.c_str()).c_str(), col::faint, kSmall + 0.5f);
+    Wrapped(F("Nothing from camera%s %s yet. The part of LighthouseSync on the headset reads %s from version 1.28.3 on.", nunread > 1 ? "s" : "", unread.c_str(), nunread > 1 ? "them" : "it").c_str(), col::faint, kSmall + 0.5f);
 }
 
 void FunnelRow(const char *label, int64_t n, int64_t of, ImU32 tone) {
@@ -2047,6 +2062,7 @@ void PageDiagnostics(Model &m, View &v, Actions &a) {
   FunnelRow("The headset was still", x.spot_still, x.spot_seen, col::faint);
   FunnelRow("The headset moved fast", x.spot_fast, x.spot_seen, col::faint);
   FunnelRow("Too large", x.spot_big, x.spot_seen, col::faint);
+  if (m.have_room) FunnelRow("Small lamps and glints", m.room.spot_steady, x.spot_seen, col::faint);
   FunnelRow("Not a base station", x.spot_other, x.spot_seen, col::faint);
   FunnelRow("Too dim", x.spot_dim, x.spot_seen, col::faint);
   if (m.have_room && m.room.spot_unsettled) FunnelRow("OpenHouse's room was settling", m.room.spot_unsettled, x.spot_seen, col::faint);

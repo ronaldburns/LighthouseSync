@@ -19,6 +19,7 @@ enum LhsDotKind {
   LHS_DOT_LIGHT = 1,    // bright, but no base station is there: a small lamp, a reflection
   LHS_DOT_DIM = 2,      // dimmer than a base station's flash mostly is, and none is there
   LHS_DOT_LAMP = 3,     // too big for a laser dot: a lamp or a window
+  LHS_DOT_STEADY = 4,   // lit frame after frame, as no 2.0 base station is: a lamp, its glint, a controller's LEDs
 };
 
 #pragma pack(push, 8)

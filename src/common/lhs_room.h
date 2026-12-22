@@ -38,6 +38,7 @@ struct LhsRoom {
   double still_for;     // s the stations used have held still (openhouse)
   int64_t moves;        // times one of them moved since SteamVR started (openhouse)
   int64_t spot_unsettled;  // bright spots left out while the room settled (Sync::Spots)
+  int64_t spot_steady;     // ... and lit too steadily for a 2.0 base station: lamps, glints, LEDs
   LhsRoomStation st[LHS_ROOM_STATIONS];
 };
 #pragma pack(pop)

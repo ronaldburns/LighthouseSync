@@ -130,7 +130,7 @@ constexpr double kUpward = 0.1;        // a camera whose axis climbs this much (
 // ---------------------------------------------------------------- optics
 struct CamCal {
   bool valid = false;
-  bool use = true;  // the cameras that look where base stations hang (the Frame's two upper ones); all on a Quest
+  bool up = true;  // looks up, where base stations hang (the Frame's upper pair); all on a Quest
   int w = 0, h = 0;
   double ir = 1.0;  // near-IR laser image scale about the centre: kIR for the Quest side cameras
   M3 R;  // device <- camera
@@ -150,8 +150,8 @@ class Optics {
   bool InImage(int cam, V3 dc, double margin) const;          // a camera-frame direction lands on the image
   bool Pixel(int cam, V3 dc, double &x, double &y) const;     // LighthouseSync: ... and where; false off the image
   bool Size(int cam, int &w, int &h) const;                   // LighthouseSync: the image's
-  bool Used(int cam) const { return cam >= 0 && cam < kMaxCam && cams_[cam].valid && cams_[cam].use; }  // sightings count
-  std::string Unused() const;  // "0, 1": the calibrated cameras left out, "" for none
+  bool Up(int cam) const { return cam >= 0 && cam < kMaxCam && cams_[cam].valid && cams_[cam].up; }
+  unsigned Low() const;  // the calibrated cameras that aren't Up, a bit each: read once lamps can be told apart (Lights)
   const std::string &device() const { return device_; }       // "Seacliff" (Quest Pro), "Eureka" (Quest 3), ...
   enum Headset { kQuest, kFrame, kGalaxyXR };
   Headset headset() const { return headset_; }     // whose calibration it is
@@ -289,6 +289,39 @@ class Frame {
               double &miss) const;
 };
 
+// ---------------------------------------------------------------- lamps and glints
+// Tells lights that can't be a 2.0 base station's from ones that may be. Such a station has two laser beams on one
+// rotor: a short exposure catches it only in the frames that fall into two narrow slots of the rotor's turn, whatever
+// they are. A lamp, a LED or their glint on the floor is there frame after frame, at every phase. Each camera's spots
+// are followed from frame to frame, and one lit outside every rotor's two slots kStray times is steady. Lights crowded
+// together (a controller's LEDs, a chandelier) aren't a base station's either. 1.0 stations light up with their own
+// flashes: what this finds says nothing about them.
+class Lights {
+ public:
+  static constexpr double kSlot = 0.14;     // turns: a slot, the exposure and what the head's walk around the station adds
+  static constexpr double kSpan = 0.7;      // s of a light's sightings looked at
+  static constexpr int kStray = 3;          // sightings outside both slots of every rotor
+  static constexpr double kGap = 0.35;      // s: a light gone longer is another one
+  static constexpr double kNear = 1.2;      // deg: the next frame's spot is the same light
+  static constexpr double kCrowd = 8.0;     // deg: ... with kCrowdN others this close it's a cluster of lights
+  static constexpr int kCrowdN = 4;
+  static constexpr double kAlways = 0.72;   // seen in this share of kAlwaysN frames or more: rotors in step with the frames
+  static constexpr int kAlwaysN = 18;       // hide a lamp's phase (channels 1 and 2 at 30 ms)
+  // a frame's spots (rays in headset space) and an id for each. no: 1 for the ones that are no 2.0 station's; late: the
+  // ids of earlier ones that turn out not to be
+  void Frame(int cam, double t, double g, const std::vector<V3> &O, const std::vector<V3> &D,
+             const std::vector<uint64_t> &id, const std::vector<double> &rotors, std::vector<char> &no,
+             std::vector<uint64_t> &late);
+  void Clear() { cams_.clear(); }
+
+ private:
+  struct Hit { double g; long f; uint64_t id; };
+  struct Light { V3 O, D, turn; double t = 0; std::deque<Hit> hits; bool steady = false; int fresh = 0; };
+  struct Cam { std::vector<Light> l; long f = 0; };
+  std::map<int, Cam> cams_;
+  static bool Steady(const Light &l, const std::vector<double> &rotors);
+};
+
 // ---------------------------------------------------------------- solver
 struct StepStat {
   int n = 0;
@@ -327,10 +360,13 @@ class Solver {
   void Reset(const X4 &x);
   void Clear();  // forgets the sightings, the alignment and what hung on them; the stations stay (Sync::ForceRecalibrate)
   // g: the frame's time on the headset's clock (NaN until the frame grid is known)
-  void Add(double t, V3 o, V3 d, double g, int cam, bool bright, double sr);
+  // id: rising; no2: no 2.0 station's (Lights)
+  void Add(double t, V3 o, V3 d, double g, int cam, bool bright, double sr, uint64_t id = 0, bool no2 = false);
+  int NotStations(const std::vector<uint64_t> &ids);  // sightings taken for ones, found out later: how many it had
+  void SetLow(unsigned cams) { low_ = cams; }  // the lower cameras: a steady light in them is never a station's
   void Replace(double from, const std::vector<double> &T, const std::vector<V3> &O, const std::vector<V3> &D,
                const std::vector<double> &G, const std::vector<int> &C, const std::vector<char> &B,
-               const std::vector<float> &A);  // rays >= from
+               const std::vector<float> &A, const std::vector<uint64_t> &I, const std::vector<char> &N);  // rays >= from
   void SetStation(const std::string &serial, V3 p, const M3 &R);
   void SetChannel(const std::string &serial, int channel);
   void SetFramePeriod(double p) { frame_p_ = p; }  // s between short frames
@@ -372,6 +408,7 @@ class Solver {
     std::vector<int> C;
     std::vector<char> B;  // 1: peak >= kBright
     std::vector<float> A;  // solid angle (sr)
+    std::vector<char> N;   // 1: no 2.0 station's (Lights)
     size_t size() const { return T.size(); }
   };
   struct FitR { bool ok = false; X4 x{}; int n = 0; bool cond = false; M3 tilt; double theta = 0; };
@@ -382,6 +419,8 @@ class Solver {
   std::vector<int> rc_;
   std::vector<char> rb_;
   std::vector<float> ra_;
+  std::vector<uint64_t> ri_;
+  std::vector<char> rn_;
   std::map<std::string, std::pair<V3, M3>> S_;
   std::map<std::string, int> ch_;
   std::map<std::string, V3> fix_;
@@ -399,6 +438,15 @@ class Solver {
   std::mt19937_64 rng_;
   StepStat stat_;
   bool has_stat_ = false;
+  std::atomic<unsigned> low_{0};
+  bool locked_ = false;      // the last Step's
+  // Lights left next to nothing for kUnfiltered s while the upper cameras saw plenty, and the alignment isn't holding:
+  // it may be wrong about this headset or room, so everything the upper cameras see counts again, as before it
+  static constexpr double kUnfiltered = 45;
+  bool unfiltered_ = false;
+  void CheckFilter(double now);
+  void LogCams(double now, const Rays &r, const std::vector<V3> &P, const std::vector<V3> &Zq);
+  double cams_said_ = -1e18;
   int resets_ = 0;
   BodyFn body_;
   MotionFn motion_;
@@ -421,6 +469,11 @@ class Solver {
   bool KeptHeight(double &h) const;  // the most-held height, once held kHeightKeep s
 
   Rays GetRays(double t0);
+  mutable std::vector<char> v2_;  // Tick's thread: the stations with a rotor, in Stations()' order
+  // the light is as small as a station's at p, and may be the k-th station's
+  bool May(const Rays &r, size_t n, int k, V3 p) const {
+    return (r.A.empty() || FromStation(r.A[n], p, r.O[n], dot_)) && !(!r.N.empty() && r.N[n] && v2_[k]);
+  }
   void Support(const X4 &x, const std::vector<V3> &S, const std::vector<V3> &Z, const Rays &r, double gate, std::vector<int> &cnt) const;
   static int Score(const std::vector<int> &c);
   static void Cells(const Rays &r, const std::vector<char> &use, std::vector<int> &cnt);
@@ -452,8 +505,10 @@ class Solver {
 class Timing {
  public:
   // grid time (PC s), device-frame ray, headset grid time, peak >= kBright, solid angle (sr)
-  struct Rec { double tg; V3 od, dd; double hg; int cam; bool bright; float sr; };
-  void Record(double tg, V3 od, V3 dd, double hg, int cam, bool bright, double sr);
+  struct Rec { double tg; V3 od, dd; double hg; int cam; bool bright; float sr; uint64_t id; bool no2; };
+  void Record(double tg, V3 od, V3 dd, double hg, int cam, bool bright, double sr, uint64_t id = 0, bool no2 = false);
+  void NotStations(const std::vector<uint64_t> &ids);
+  void SetLow(unsigned cams, bool rotors) { low_ = cams; rotors_ = rotors; }  // rotors: every station has one
   const std::deque<Rec> &recs() const { return rec_; }
   // the left and right turns' timings (NaN: none), their sightings, and the 90% spread of their mean (s)
   struct Split { double left, right; int nl = 0, nr = 0; double ci; };
@@ -463,6 +518,8 @@ class Timing {
 
  private:
   std::deque<Rec> rec_;
+  unsigned low_ = 0;
+  bool rotors_ = false;
   bool Search(const PoseHist &poses, const X4 &x, const std::vector<V3> &S, const std::vector<V3> &Z, double cur,
               bool wide, double &best, int &n, Split &sp, bool &edge, double lim);  // edge: a minimum at the search's edge
 };
@@ -529,8 +586,13 @@ class Sync {
   };
   Status GetStatus(double now);
   // the cameras' bright spots so far, and what became of them
-  struct Spots { long frames = 0, seen = 0, used = 0, still = 0, fast = 0, big = 0, other = 0, dim = 0, unsettled = 0; };
+  struct Spots { long frames = 0, seen = 0, used = 0, still = 0, fast = 0, big = 0, other = 0, dim = 0, unsettled = 0, steady = 0; };
   Spots spots() { std::lock_guard<std::mutex> g(net_); return spots_; }
+  // the camera's spots count for the alignment (the Frame's lower pair: once Lights can tell the lamps in them apart)
+  bool Reads(int cam) {
+    std::lock_guard<std::mutex> g(net_);
+    return have_optics_ && (optics_.Up(cam) || (optics_.Low() >> cam & 1 && Filters()));
+  }
   static std::string Describe(const Spots &from, const Spots &to);
   // LighthouseSync: for the dashboard's camera view (lhs_driver.cpp). A camera frame's spots and the head pose they were
   // seen from, as Use takes them: called from OnLine's thread under net_, so it mustn't call back into Sync. Set before
@@ -542,10 +604,16 @@ class Sync {
     const Optics *optics;
     double dot_size;  // Solver::dot_size
     std::vector<std::array<int, 4>> dots;  // x10 y10 npx peak
+    std::vector<char> steady;              // 1: no 2.0 station's (Lights)
   };
   std::function<void(const DotFrame &)> on_dots;
   // LighthouseSync: the base stations, and where the alignment puts them (headset space) and the way they face; P and Z
   // are empty without one. Tick's thread
+  bool HasRotor(const std::string &serial) const {  // a 2.0 base station whose channel is known
+    std::lock_guard<std::mutex> g(raw_m_);
+    auto c = channels_.find(serial);
+    return c != channels_.end() && RotorPeriod(c->second) > 0;
+  }
   void PlacedStations(std::vector<std::string> &keys, std::vector<V3> &P, std::vector<V3> &Z) const;
   void StationsForDump(std::vector<std::string> &keys, std::vector<V3> &S) const {  // tools
     std::vector<V3> Z;
@@ -577,7 +645,7 @@ class Sync {
   std::string streamer_;
   std::map<std::string, double> timings_;  // learned per streamer (state.json)
 
-  std::mutex raw_m_;
+  mutable std::mutex raw_m_;
   std::map<std::string, std::pair<V3, M3>> raw_;
   std::map<std::string, int> channels_;
   std::map<std::string, V3> quest_;  // saved station positions in Quest space
@@ -595,6 +663,11 @@ class Sync {
   std::map<std::string, double> seen_at_;
   std::atomic<long> nframes_{0};
   Spots spots_;  // under net_
+  Lights lights_;               // under net_
+  uint64_t spot_id_ = 0;        // under net_
+  std::vector<double> rotors_;  // under net_: the 2.0 stations' (s a turn)
+  bool all_rotors_ = false;     // under net_: no other stations
+  bool Filters() const { return !rotors_.empty() && optics_.headset() == Optics::kFrame; }  // Lights is on (net_ held)
   std::atomic<bool> room_ours_{false}, room_settled_{true};
   std::atomic<uint64_t> room_epoch_{0};
   uint64_t room_epoch_seen_ = 0;  // Tick's

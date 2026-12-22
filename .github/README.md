@@ -29,6 +29,8 @@ Compared with QuestLHSync 1.28:
 | **Trackers and controllers** | Not shown | Tracking over the last five minutes, battery, dongle, firmware and hardware |
 | **Dongles** | Not shown | Every one plugged in, whether it's working, and which devices use it |
 | **What the cameras see** | Not shown | Each light spot, what it's taken for, and where base stations should be |
+| **Low base stations on a Steam Frame** | Only its two upper cameras are used | All four are, so base stations on the floor or a shelf count too |
+| **Lamps and glints** | Told apart by size and brightness | Told apart by rhythm as well: a 2.0 base station blinks, a lamp doesn't |
 | **Base station power** | No | Wake, standby and sleep for 2.0 base stations, by hand or with SteamVR |
 | **[OpenHouse](#openhouse)** | Not in a release yet | Works with it or with SteamVR's own driver |
 | **Settings** | Edited in SteamVR's settings file | Changed in the dashboard |
@@ -77,13 +79,23 @@ nothing: it reads Windows' list of devices and what the driver already knows.
 ### Cameras
 
 Every light spot the headset's cameras report, live, and what the driver takes
-it for: a base station, another light, a dim one, or a lamp or window. Brackets
+it for: a base station, another light, a dim one, a small lamp or glint, or a lamp or window. Brackets
 show where each base station should be, so it's easy to see what's blocking one
 or which lamp is in the way.
 
 | Each camera | Around you |
 | --- | --- |
 | ![Each camera's light spots](../docs/lighthousesync/cameras.png) | ![Light spots around the headset](../docs/lighthousesync/cameras-around.png) |
+
+The Steam Frame's two lower cameras see low base stations, and also most of the
+glints on the floor and the lights in your controllers. A 2.0 base station's
+lasers reach a camera only at certain moments of each turn of its rotor, while a
+lamp or its glint is there in every picture. So a light that stays lit when it
+shouldn't is left out, and so is a tight cluster of lights. A laser's own
+reflection in glass or a glossy floor blinks like the base station does; it's
+told apart by where it is, once the alignment is found. The lower cameras count
+only when a 2.0 base station's channel is known: 1.0 base stations flash too
+evenly to tell from lamps this way.
 
 Camera images never leave the headset. Only the spots' positions, size and
 brightness do. This page and two more, Diagnostics and Log, show up after

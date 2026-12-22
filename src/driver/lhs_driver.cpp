@@ -52,6 +52,7 @@ HANDLE g_dmap;
 LhsDots *g_d;
 std::mutex g_dm;
 LhsDotsHead g_dh;                          // what g_d->head holds
+std::vector<char> g_rotor;                 // ... and whether each is a 2.0 one
 std::vector<V3> g_placed, g_facing;        // the base stations in g_dh.serial, headset space; empty: not aligned
 std::map<int, std::vector<V3>> g_outline;  // each camera's image outline, directions from the head
 
@@ -185,7 +186,9 @@ void OnDots(const Sync::DotFrame &f) {
     a.y = (float)(a.in_view ? y + 0.5 : n > 0 ? c.y / n : -1);
   }
   int64_t n = g_d->n;
-  for (const auto &b : f.dots) {
+  for (size_t di = 0; di < f.dots.size(); di++) {
+    const auto &b = f.dots[di];
+    const bool steady = di < f.steady.size() && f.steady[di];
     LhsDot &o = g_d->ring[n % LHS_DOTS_RING];
     const int npx = b[2], peak = b[3];
     auto s16 = [](int q) { return (int16_t)std::clamp(q, 0, 32767); };
@@ -197,7 +200,7 @@ void OnDots(const Sync::DotFrame &f) {
     o.peak = s16(peak);
     o.cam = (int8_t)f.cam;
     o.station = -1;
-    o.kind = npx > kMaxPx ? LHS_DOT_LAMP : peak >= kBright ? LHS_DOT_LIGHT : LHS_DOT_DIM;
+    o.kind = npx > kMaxPx ? LHS_DOT_LAMP : steady ? LHS_DOT_STEADY : peak >= kBright ? LHS_DOT_LIGHT : LHS_DOT_DIM;
     // the same rays, gate and size check as the solver's (Sync::Use, Solver::Support)
     V3 at, d, at1, d1, at2, d2;
     const double x = b[0] / 10.0 - 0.5, y = b[1] / 10.0 - 0.5;
@@ -209,7 +212,7 @@ void OnDots(const Sync::DotFrame &f) {
       if (f.optics->Ray(f.cam, x + 1, y, at1, d1) && f.optics->Ray(f.cam, x, y + 1, at2, d2)) sr = npx * norm(cross(d1 - d, d2 - d));
       int k = 0;
       if (!g_placed.empty()) Solver::Nearest(g_placed, g_facing, eye, D, k, off);
-      if (npx <= kMaxPx && off < Solver::INLIER && FromStation(sr, g_placed[k], eye, f.dot_size)) {
+      if (npx <= kMaxPx && off < Solver::INLIER && !(steady && g_rotor[k]) && FromStation(sr, g_placed[k], eye, f.dot_size)) {
         o.kind = LHS_DOT_STATION;
         o.station = (int8_t)k;
         V3 to = g_placed[k] - eye;
@@ -232,6 +235,8 @@ void PlaceStations(const Sync &sync) {
   std::vector<std::string> keys;
   std::vector<V3> P, Z;
   sync.PlacedStations(keys, P, Z);
+  std::vector<char> rotor;
+  for (auto &s : keys) rotor.push_back(sync.HasRotor(s));
   std::lock_guard<std::mutex> g(g_dm);
   size_t n = std::min<size_t>(keys.size(), LHS_DOTS_STATIONS);
   g_dh.nst = (int)n;
@@ -239,6 +244,7 @@ void PlaceStations(const Sync &sync) {
   P.resize(std::min(P.size(), n));
   Z.resize(P.size());
   g_dh.aligned = !P.empty();
+  g_rotor = std::move(rotor);
   g_placed = std::move(P);
   g_facing = std::move(Z);
 }
@@ -371,6 +377,7 @@ void OnRoom(double now, const OpenhouseRoom::State &s, Sync &sync) {
   o.still_for = s.still_for;
   o.moves = (int64_t)s.moves;
   o.spot_unsettled = sync.spots().unsettled;
+  o.spot_steady = sync.spots().steady;
   if (s.room) {
     Copy(o.room, sizeof o.room, std::string(s.room->room, strnlen(s.room->room, sizeof s.room->room)));
     for (int i = 0; i < s.room->count && i < OPENHOUSE_ROOM_MAX_BASES && o.nst < LHS_ROOM_STATIONS; i++) {
@@ -437,7 +444,7 @@ void OnCalibration(const std::string &json) {
     if (id < 0 || id >= kMaxCam || w <= 0 || h <= 0) return;
     g_cams[id].w = w;
     g_cams[id].h = h;
-    if (have) g_cams[id].used = optics.Used(id) ? 1 : 0;
+    if (have) g_cams[id].used = 0;  // Tick asks Sync
   };
   // the Steam Frame's: xrservice.json's cameras, in camera order
   const JVal *xr = root.get("xrservice"), *cams = xr ? xr->get("cameras") : nullptr;
@@ -515,7 +522,7 @@ void Tick(double now, Sync &sync, const HeadsetLink &link, const std::function<v
     o.id = kv.first;
     o.w = c.w;
     o.h = c.h;
-    o.used = c.used;
+    o.used = c.used < 0 ? -1 : sync.Reads(kv.first);
     o.last = c.last;
     o.fps = c.fps;
     o.blob_rate = c.blob_rate;
