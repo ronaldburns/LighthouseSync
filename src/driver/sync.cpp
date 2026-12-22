@@ -219,12 +219,13 @@ bool Optics::LoadFrame(const JVal &root, std::string *err) {
     if (err) *err = "no usable camera in xrservice.json (KB4 intrinsics, extrinsics)";
     return false;
   }
-  // The lower pair looks down and forward, at the floor and the hands. It sees base stations standing low, and most of
-  // the lamps' glints and the controllers' LEDs: its spots count only where Lights can tell those apart
+  // The lower pair looks down and forward, at the floor and the hands; the base stations hang above. In two Frame
+  // recordings only the two looking up ever matched a station, while the others sent most of the bright spots (lamps,
+  // glints). They're left out, whatever their index
   int up = 0;
   for (int i = 0; i < kMaxCam; i++) up += out[i].valid && out[i].R.m[1][2] > kUpward;
   if (up)
-    for (int i = 0; i < kMaxCam; i++) out[i].up = out[i].valid && out[i].R.m[1][2] > kUpward;
+    for (int i = 0; i < kMaxCam; i++) out[i].use = out[i].valid && out[i].R.m[1][2] > kUpward;
   for (int i = 0; i < kMaxCam; i++) cams_[i] = out[i];
   const JVal *model = dc->get("model_number");
   device_ = model && model->t == JVal::Str ? model->s : "Steam Frame";
@@ -233,11 +234,11 @@ bool Optics::LoadFrame(const JVal &root, std::string *err) {
   return true;
 }
 
-unsigned Optics::Low() const {
-  unsigned m = 0;
+std::string Optics::Unused() const {
+  std::string s;
   for (int i = 0; i < kMaxCam; i++)
-    if (cams_[i].valid && !cams_[i].up) m |= 1u << i;
-  return m;
+    if (cams_[i].valid && !cams_[i].use) s += (s.empty() ? "" : ", ") + std::to_string(i);
+  return s;
 }
 
 bool Optics::Ray(int cam, double x, double y, V3 &o, V3 &d) const {
@@ -852,94 +853,6 @@ void Frame::Reset() {
   left_.clear();
 }
 
-// ================================================================ lamps and glints
-// Outside the best two slots of every rotor (kSlot of its turn each) kStray times, a quarter of the light's sightings
-// or more; or there in nearly every frame.
-bool Lights::Steady(const Light &l, const std::vector<double> &rotors) {
-  const int n = (int)l.hits.size();
-  if (rotors.empty() || n < kStray + 2) return false;
-  const long frames = l.hits.back().f - l.hits.front().f + 1;
-  if (frames >= kAlwaysN && n >= kAlways * frames) return true;
-  constexpr int B = 50, W = (int)(kSlot * B + 0.5);
-  for (double T : rotors) {
-    int h[B] = {}, w[B];
-    for (const Hit &e : l.hits) {
-      double f = std::fmod((e.g - l.hits.front().g) / T, 1.0);
-      h[std::min(B - 1, (int)(f * B))]++;
-    }
-    for (int i = 0; i < B; i++) {
-      w[i] = 0;
-      for (int k = 0; k < W; k++) w[i] += h[(i + k) % B];
-    }
-    int in = 0;
-    for (int i = 0; i < B; i++)
-      for (int k = W; k <= B - W; k++) in = std::max(in, w[i] + w[(i + k) % B]);
-    if (n - in < std::max(kStray, (n + 3) / 4)) return false;
-  }
-  return true;
-}
-
-void Lights::Frame(int cam, double t, double g, const std::vector<V3> &O, const std::vector<V3> &D,
-                   const std::vector<uint64_t> &id, const std::vector<double> &rotors, std::vector<char> &no,
-                   std::vector<uint64_t> &late) {
-  Cam &c = cams_[cam];
-  c.f++;
-  if (!std::isfinite(g)) g = t;
-  no.assign(D.size(), 0);
-  const double crowd = std::cos(kCrowd / kDeg);
-  for (size_t i = 0; i < D.size(); i++) {
-    int near = 0;
-    for (size_t j = 0; j < D.size(); j++) near += j != i && dot(D[i], D[j]) > crowd;
-    no[i] = near >= kCrowdN;
-  }
-  c.l.erase(std::remove_if(c.l.begin(), c.l.end(), [&](const Light &l) { return t - l.t > kGap || t < l.t; }), c.l.end());
-  // each spot to the light it's nearest to, the nearest pairs first
-  struct Pair { double a; size_t i, l; };
-  std::vector<Pair> pr;
-  for (size_t k = 0; k < c.l.size(); k++) {
-    const Light &l = c.l[k];
-    const double dt = t - l.t, walk = std::atan(norm(O.empty() ? V3{} : O[0] - l.O) / 1.5) * kDeg;
-    V3 d = l.D + l.turn * std::min(dt, 0.1);
-    d = d * (1 / norm(d));
-    const double gate = kNear + walk;
-    for (size_t i = 0; i < D.size(); i++) {
-      const double a = std::acos(std::max(-1.0, std::min(1.0, dot(d, D[i])))) * kDeg;
-      if (a < gate) pr.push_back({a, i, k});
-    }
-  }
-  std::sort(pr.begin(), pr.end(), [](const Pair &a, const Pair &b) { return a.a < b.a; });
-  std::vector<int> of(D.size(), -1);
-  std::vector<char> taken(c.l.size(), 0);
-  for (const Pair &p : pr)
-    if (of[p.i] < 0 && !taken[p.l]) { of[p.i] = (int)p.l; taken[p.l] = 1; }
-  for (size_t i = 0; i < D.size(); i++) {
-    if (of[i] < 0) {
-      of[i] = (int)c.l.size();
-      c.l.push_back({});
-      c.l.back().O = O[i];
-      c.l.back().D = D[i];
-      c.l.back().t = t;
-    }
-    Light &l = c.l[of[i]];
-    const double dt = t - l.t;
-    if (dt > 0 && dt < 0.12) l.turn = l.turn * 0.5 + (D[i] - l.D) * (0.5 / dt);
-    else if (dt > 0) l.turn = V3{};
-    l.O = O[i];
-    l.D = D[i];
-    l.t = t;
-    l.hits.push_back({g, c.f, id[i]});
-    while (g - l.hits.front().g > kSpan) l.hits.pop_front();
-    if (!l.steady && (++l.fresh >= 2 || no[i])) {
-      l.fresh = 0;
-      if (Steady(l, rotors)) {
-        l.steady = true;
-        for (const Hit &h : l.hits) late.push_back(h.id);
-      }
-    }
-    if (l.steady) no[i] = 1;
-  }
-}
-
 // ================================================================ solver
 Solver::Solver(LogFn log, uint64_t seed, std::map<std::string, V3> fix)
     : fix_(std::move(fix)), log_(std::move(log)), rng_(seed) {}
@@ -954,7 +867,7 @@ void Solver::Reset(const X4 &x) {
 
 void Solver::Clear() {
   std::lock_guard<std::mutex> g(m_);
-  rt_.clear(); rg_.clear(); ro_.clear(); rd_.clear(); rc_.clear(); rb_.clear(); ra_.clear(); ri_.clear(); rn_.clear();
+  rt_.clear(); rg_.clear(); ro_.clear(); rd_.clear(); rc_.clear(); rb_.clear(); ra_.clear();
   frames_.clear();
   has_x_ = has_anchor_ = has_acq_x_ = false;
   x_ = anchor_ = acq_x_ = X4{};
@@ -971,33 +884,18 @@ void Solver::Clear() {
   held_t_ = -1e18;
 }
 
-void Solver::Add(double t, V3 o, V3 d, double gt, int cam, bool bright, double sr, uint64_t id, bool no2) {
+void Solver::Add(double t, V3 o, V3 d, double gt, int cam, bool bright, double sr) {
   std::lock_guard<std::mutex> g(m_);
   rt_.push_back(t); ro_.push_back(o); rd_.push_back(d); rg_.push_back(gt); rc_.push_back(cam); rb_.push_back(bright);
   ra_.push_back((float)sr);
-  ri_.push_back(id); rn_.push_back(no2);
-}
-
-int Solver::NotStations(const std::vector<uint64_t> &ids) {
-  std::lock_guard<std::mutex> g(m_);
-  int n = 0;
-  for (uint64_t id : ids) {
-    auto it = std::lower_bound(ri_.begin(), ri_.end(), id);
-    if (it == ri_.end() || *it != id) continue;
-    char &c = rn_[it - ri_.begin()];
-    n += !c;
-    c = 1;
-  }
-  return n;
 }
 
 void Solver::Replace(double from, const std::vector<double> &T, const std::vector<V3> &O, const std::vector<V3> &D,
                      const std::vector<double> &G, const std::vector<int> &C, const std::vector<char> &B,
-                     const std::vector<float> &A, const std::vector<uint64_t> &I, const std::vector<char> &N) {
+                     const std::vector<float> &A) {
   std::lock_guard<std::mutex> g(m_);
   size_t j = std::lower_bound(rt_.begin(), rt_.end(), from) - rt_.begin();
   rt_.resize(j); ro_.resize(j); rd_.resize(j); rg_.resize(j); rc_.resize(j); rb_.resize(j); ra_.resize(j);
-  ri_.resize(j); rn_.resize(j);
   rt_.insert(rt_.end(), T.begin(), T.end());
   ro_.insert(ro_.end(), O.begin(), O.end());
   rd_.insert(rd_.end(), D.begin(), D.end());
@@ -1005,8 +903,6 @@ void Solver::Replace(double from, const std::vector<double> &T, const std::vecto
   rc_.insert(rc_.end(), C.begin(), C.end());
   rb_.insert(rb_.end(), B.begin(), B.end());
   ra_.insert(ra_.end(), A.begin(), A.end());
-  ri_.insert(ri_.end(), I.begin(), I.end());
-  rn_.insert(rn_.end(), N.begin(), N.end());
 }
 
 void Solver::SetChannel(const std::string &serial, int channel) {
@@ -1045,32 +941,23 @@ Solver::Rays Solver::GetRays(double t0) {
     rc_.erase(rc_.begin(), rc_.begin() + j);
     rb_.erase(rb_.begin(), rb_.begin() + j);
     ra_.erase(ra_.begin(), ra_.begin() + j);
-    ri_.erase(ri_.begin(), ri_.begin() + j);
-    rn_.erase(rn_.begin(), rn_.begin() + j);
   }
   Rays r;
-  bool rotors = !S_.empty();  // every station has one: what is no 2.0 station's is none's
-  for (auto &kv : S_) {
-    auto c = ch_.find(kv.first);
-    rotors = rotors && c != ch_.end() && RotorPeriod(c->second) > 0;
-  }
-  for (size_t j = std::lower_bound(rt_.begin(), rt_.end(), t0) - rt_.begin(); j < rt_.size(); j++) {
-    const bool low = low_ >> rc_[j] & 1;
-    if (unfiltered_ ? low : rn_[j] && (rotors || low)) continue;
-    r.T.push_back(rt_[j]); r.O.push_back(ro_[j]); r.D.push_back(rd_[j]); r.G.push_back(rg_[j]); r.C.push_back(rc_[j]);
-    r.B.push_back(rb_[j]); r.A.push_back(ra_[j]); r.N.push_back(rn_[j] && !unfiltered_);
-  }
+  size_t j = std::lower_bound(rt_.begin(), rt_.end(), t0) - rt_.begin();
+  r.T.assign(rt_.begin() + j, rt_.end());
+  r.O.assign(ro_.begin() + j, ro_.end());
+  r.D.assign(rd_.begin() + j, rd_.end());
+  r.G.assign(rg_.begin() + j, rg_.end());
+  r.C.assign(rc_.begin() + j, rc_.end());
+  r.B.assign(rb_.begin() + j, rb_.end());
+  r.A.assign(ra_.begin() + j, ra_.end());
   return r;
 }
 
 void Solver::Stations(std::vector<std::string> &keys, std::vector<V3> &S, std::vector<V3> &Z) const {
   std::lock_guard<std::mutex> g(m_);
-  keys.clear(); S.clear(); Z.clear(); v2_.clear();
-  for (auto &kv : S_) {
-    keys.push_back(kv.first); S.push_back(kv.second.first); Z.push_back(kv.second.second.col(2));
-    auto c = ch_.find(kv.first);
-    v2_.push_back(c != ch_.end() && RotorPeriod(c->second) > 0);
-  }
+  keys.clear(); S.clear(); Z.clear();
+  for (auto &kv : S_) { keys.push_back(kv.first); S.push_back(kv.second.first); Z.push_back(kv.second.second.col(2)); }
 }
 
 static bool Inv3(const M3 &a, M3 &o) {
@@ -1112,7 +999,7 @@ bool Solver::Triangulate(std::map<std::string, Seen> &out) {
     int k;
     double a;
     Nearest(P, Zq, r.O[n], r.D[n], k, a);
-    if (a < GATE && May(r, n, k, P[k])) pick[k].push_back(n);
+    if (a < GATE && FromStation(r.A[n], P[k], r.O[n], dot_)) pick[k].push_back(n);
   }
   for (size_t k = 0; k < S.size(); k++) {
     if (pick[k].size() < 20) continue;
@@ -1206,7 +1093,7 @@ void Solver::Support(const X4 &x, const std::vector<V3> &S, const std::vector<V3
   for (size_t n = 0; n < r.size(); n++) {
     int k; double a;
     Nearest(P, Zq, r.O[n], r.D[n], k, a);
-    if (a < gate && May(r, n, k, P[k])) cnt[k]++;
+    if (a < gate && (r.A.empty() || FromStation(r.A[n], P[k], r.O[n], dot_))) cnt[k]++;
   }
 }
 
@@ -1322,7 +1209,7 @@ Solver::FitR Solver::Fit(const X4 &x0, const std::vector<V3> &S, const std::vect
     }
     Nearest(P, Zq, r.O[n], r.D[n], kk[n], a);
     if (a < (r.B.empty() || r.B[n] ? gate : std::min(gate, dim_gate)) &&
-        May(r, n, kk[n], P[kk[n]])) { use[n] = 1; m++; }
+        (r.A.empty() || FromStation(r.A[n], P[kk[n]], r.O[n], dot_))) { use[n] = 1; m++; }
   }
   out.n = m;
   if (m < 15) return out;
@@ -1520,7 +1407,7 @@ void Solver::BatchSupport(const std::vector<X4> &H, const std::vector<V3> &S, co
         double v = fr[k] ? cs[k] : -2;
         if (v > bv) { bv = v; best = (int)k; }
       }
-      if (cs[best] > cg && fr[best] && May(r, n, best, P[best])) o[best]++;
+      if (cs[best] > cg && fr[best] && (r.A.empty() || FromStation(r.A[n], P[best], r.O[n], dot_))) o[best]++;
     }
   }
 }
@@ -1540,7 +1427,7 @@ Solver::Rays Solver::Bright(const Rays &r) const {
   for (size_t n = 0; n < r.size(); n++) {
     if (!r.B[n]) continue;
     o.T.push_back(r.T[n]); o.G.push_back(r.G[n]); o.O.push_back(r.O[n]); o.D.push_back(r.D[n]);
-    o.C.push_back(r.C[n]); o.B.push_back(1); o.A.push_back(r.A[n]); o.N.push_back(r.N[n]);
+    o.C.push_back(r.C[n]); o.B.push_back(1); o.A.push_back(r.A[n]);
   }
   return o;
 }
@@ -1557,7 +1444,6 @@ Solver::Rays Solver::Thin(const Rays &r) {
     o.T.push_back(r.T[n]); o.O.push_back(r.O[n]); o.D.push_back(r.D[n]);
     if (!r.B.empty()) o.B.push_back(r.B[n]);
     if (!r.A.empty()) o.A.push_back(r.A[n]);
-    if (!r.N.empty()) o.N.push_back(r.N[n]);
   }
   return o;
 }
@@ -2291,48 +2177,6 @@ void Solver::CheckLayout(const std::vector<std::string> &keys, const std::vector
 }
 
 // call ~1 Hz. The solver's clock is the newest sighting: with nothing new seen nothing ages out or is refitted
-void Solver::CheckFilter(double now) {
-  int kept = 0, dropped = 0;
-  double first = now;
-  {
-    std::lock_guard<std::mutex> g(m_);
-    for (size_t j = std::lower_bound(rt_.begin(), rt_.end(), std::max(now - ACQ_WIN, since_)) - rt_.begin(); j < rt_.size(); j++) {
-      if (low_ >> rc_[j] & 1) continue;
-      (rn_[j] ? dropped : kept)++;
-      first = std::min(first, rt_[j]);
-    }
-  }
-  if (!unfiltered_ && !locked_ && kept < 30 && dropped >= 300 && now - first > kUnfiltered) {
-    unfiltered_ = true;
-    log_(Fmt("lamps and glints: %d of the upper cameras' last %d sightings were too steady for a base station, and the "
-             "rest are too few to align on: all of them count until more blink", dropped, dropped + kept));
-  } else if (unfiltered_ && kept >= 100) {
-    unfiltered_ = false;
-    log_("lamps and glints: enough blinking sightings again, the steady ones are left out");
-  }
-}
-
-// which cameras hold the alignment, and how well each one's sightings sit on it: a lower camera whose calibration is off
-// for the lasers' light would show here
-void Solver::LogCams(double now, const Rays &r, const std::vector<V3> &P, const std::vector<V3> &Zq) {
-  if (now - cams_said_ < 300) return;
-  std::map<int, std::pair<int, std::vector<double>>> c;
-  for (size_t n = 0; n < r.size(); n++) {
-    int k;
-    double a;
-    Nearest(P, Zq, r.O[n], r.D[n], k, a);
-    auto &q = c[r.C[n]];
-    q.first++;
-    if (a < GATE) q.second.push_back(a);
-  }
-  std::string s;
-  for (auto &q : c)
-    s += Fmt("%s%d: %d of %d%s", s.empty() ? "" : ", ", q.first, (int)q.second.second.size(), q.second.first,
-             q.second.second.empty() ? "" : Fmt(" (%.2f deg off)", Median(q.second.second)).c_str());
-  if (!s.empty()) log_("sightings of base stations by camera: " + s);
-  cams_said_ = now;
-}
-
 StepStat Solver::Step(double /*now*/) {
   std::vector<std::string> keys;
   std::vector<V3> S, Z;
@@ -2349,7 +2193,6 @@ StepStat Solver::Step(double /*now*/) {
     return st;
   }
   double now = seen_ = newest;
-  CheckFilter(now);
   starved_ = Starved(GetRays(std::max(now - ACQ_WIN, since_)));
   StepStat st;
   std::vector<double> sz;  // sr * m
@@ -2397,7 +2240,6 @@ StepStat Solver::Step(double /*now*/) {
           }
         }
       }
-      if (locked_) LogCams(now, r, P, Zq);
       st.n = f.n;
       st.has_per = true;
       for (size_t kk = 0; kk < keys.size(); kk++) st.per[keys[kk]] = cnt[kk];
@@ -2418,7 +2260,6 @@ StepStat Solver::Step(double /*now*/) {
     for (auto &kv : st.per) c.push_back(kv.second);
     locked = Score(c) >= 10;
   }
-  locked_ = locked;
   if (has_x_ && locked && st.cond) {  // the height the fit holds, by time
     double dt = std::min(now - held_t_, 2.0);
     if (dt > 0) held_h_[(int)std::lround(x_[2] / kHeightBin)] += dt;
@@ -2600,7 +2441,7 @@ bool Solver::LevelAxis(V3 pivot, V3 axis, AxisR &out) {
     for (size_t n = 0; n < r.size(); n++)
       if (r.T[n] >= t0 + (t1 - t0) * q / 4 && r.T[n] < t0 + (t1 - t0) * (q + 1) / 4 + (q == 3 ? 1 : 0)) {
         s.T.push_back(r.T[n]); s.G.push_back(r.G[n]); s.O.push_back(r.O[n]); s.D.push_back(r.D[n]);
-        s.C.push_back(r.C[n]); s.B.push_back(r.B[n]); s.A.push_back(r.A[n]); s.N.push_back(r.N[n]);
+        s.C.push_back(r.C[n]); s.B.push_back(r.B[n]); s.A.push_back(r.A[n]);
       }
     double th;
     if (s.size() >= 50 && fit(s, th, nullptr)) ts.push_back(th);
@@ -2622,15 +2463,8 @@ void Solver::Relevel(const X4 &x) {
 }
 
 // ================================================================ timing
-void Timing::NotStations(const std::vector<uint64_t> &ids) {
-  for (uint64_t id : ids) {
-    auto it = std::lower_bound(rec_.begin(), rec_.end(), id, [](const Rec &r, uint64_t i) { return r.id < i; });
-    if (it != rec_.end() && it->id == id) it->no2 = true;
-  }
-}
-
-void Timing::Record(double tg, V3 od, V3 dd, double hg, int cam, bool bright, double sr, uint64_t id, bool no2) {
-  rec_.push_back({tg, od, dd, hg, cam, bright, (float)sr, id, no2});
+void Timing::Record(double tg, V3 od, V3 dd, double hg, int cam, bool bright, double sr) {
+  rec_.push_back({tg, od, dd, hg, cam, bright, (float)sr});
   while (!rec_.empty() && (rec_.front().tg < tg - 120 || rec_.size() > 20000)) rec_.pop_front();
 }
 
@@ -2747,7 +2581,7 @@ bool Timing::Search(const PoseHist &poses, const X4 &x, const std::vector<V3> &S
   std::vector<float> sa;
   double newest = rec_.back().tg;
   for (auto &r : rec_) {
-    if (r.tg < newest - 120 || (r.no2 && (rotors_ || (low_ >> r.cam & 1)))) continue;
+    if (r.tg < newest - 120) continue;
     double w;
     M3 R; V3 p;
     if (!poses.Speed(r.tg - cur, w)) continue;
@@ -2878,8 +2712,6 @@ void Sync::Retime(double old_e, double new_e) {
   std::vector<int> C;
   std::vector<char> B;
   std::vector<float> A;
-  std::vector<uint64_t> I;
-  std::vector<char> N;
   for (auto &r : rec) {
     double t = r.tg - new_e, w;
     M3 R;
@@ -2892,10 +2724,8 @@ void Sync::Retime(double old_e, double new_e) {
     C.push_back(r.cam);
     B.push_back(r.bright);
     A.push_back(r.sr);
-    I.push_back(r.id);
-    N.push_back(r.no2);
   }
-  solver_.Replace(rec.front().tg - old_e, T, O, D, G, C, B, A, I, N);
+  solver_.Replace(rec.front().tg - old_e, T, O, D, G, C, B, A);
 }
 
 static std::string Join(const std::string &dir, const char *name) {
@@ -3023,8 +2853,8 @@ bool Sync::SetCalibration(const std::string &json, std::string *err) {
   std::lock_guard<std::mutex> g(net_);
   if (!optics_.Load(json, err)) return false;
   have_optics_ = true;
-  solver_.SetLow(optics_.Low());
-  timing_.SetLow(optics_.Low(), all_rotors_);
+  std::string left_out = optics_.Unused();
+  if (!left_out.empty()) log_("cameras " + left_out + " left out: they look down, the base stations hang above");
   // a Quest's frame period is one of two, the other headsets' are learned from their frames
   grid_quest_ = optics_.headset() == Optics::kQuest && !cfg_.learn_grid;
   solver_.SetDimDots(optics_.headset() == Optics::kFrame);
@@ -3039,7 +2869,6 @@ void Sync::HeadsetReset() {
   grid_ = FrameGrid(grid_quest_);
   grid_logged_.clear();
   waiting_.clear();
-  lights_.Clear();
   newest_.clear();
   alike_.clear();
   copy_of_.clear();
@@ -3316,8 +3145,7 @@ void Sync::OnLine(double pc, const char *line) {
   int mean, off = 0;
   if (sscanf(line, "F %d %u %lld %d %d%n", &cam, &k, &tus, &mean, &nb, &off) < 5) return;
   std::lock_guard<std::mutex> g(net_);
-  // a lower camera, and no telling its lamps and glints from base stations (Lights): not worth a frame grid
-  if (have_optics_ && !optics_.Up(cam) && !Filters()) return;
+  if (have_optics_ && !optics_.Used(cam)) return;  // a camera that can't see the base stations: not worth a frame grid
   nframes_++;
   double hs = tus / 1e6;
   if (cfg_.arrival_clock) clock_.AddArrival(pc, hs);
@@ -3376,33 +3204,8 @@ void Sync::Use(const Shot &f) {
   M3 R; V3 p;
   double w;
   if (!poses_.At(t, R, p) || !poses_.Speed(t, w)) { spots_.other += nb; return; }
-  std::vector<uint64_t> ids;  // every spot's, and whether it's no 2.0 station's (Lights)
-  std::vector<char> no2(nb, 0);
-  for (int i = 0; i < nb; i++) ids.push_back(++spot_id_);
-  if (Filters()) {
-    std::vector<V3> O, D;
-    std::vector<int> at;
-    for (int i = 0; i < nb; i++) {
-      V3 o, d;
-      if (bl[i].npx > kMaxPx || !optics_.Ray(cam, bl[i].x10 / 10.0 - 0.5, bl[i].y10 / 10.0 - 0.5, o, d)) continue;
-      O.push_back(p + R * o);
-      D.push_back(R * d);
-      at.push_back(i);
-    }
-    std::vector<uint64_t> oi, late;
-    std::vector<char> no;
-    for (int i : at) oi.push_back(ids[i]);
-    lights_.Frame(cam, t, hg, O, D, oi, rotors_, no, late);
-    for (size_t i = 0; i < at.size(); i++) no2[at[i]] = no[i];
-    if (!late.empty()) {
-      const int n = solver_.NotStations(late);
-      spots_.used -= n;
-      spots_.steady += n;
-      timing_.NotStations(late);
-    }
-  }
   if (on_dots) {
-    DotFrame s{f.pc, cam, R, p, &optics_, solver_.dot_size(), {}, no2};
+    DotFrame s{f.pc, cam, R, p, &optics_, solver_.dot_size(), {}};
     for (const Spot &b : bl) s.dots.push_back({b.x10, b.y10, b.npx, b.peak});
     on_dots(s);
   }
@@ -3427,8 +3230,7 @@ void Sync::Use(const Shot &f) {
   M3 Rc;
   V3 tc;
   if (have_lag && w <= kWmax && optics_.Pose(cam, Rc, tc)) solver_.AddFrame(t, hg, cam, p + R * tc, R * Rc);
-  for (int i = 0; i < nb; i++) {
-    const Spot &b = bl[i];
+  for (const Spot &b : bl) {
     int x10 = b.x10, y10 = b.y10, npx = b.npx;
     if (npx > kMaxPx) { spots_.big++; continue; }
     V3 o, d, o1, d1, o2, d2;
@@ -3437,7 +3239,7 @@ void Sync::Use(const Shot &f) {
     if (optics_.Ray(cam, x10 / 10.0 + 0.5, y10 / 10.0 - 0.5, o1, d1) &&
         optics_.Ray(cam, x10 / 10.0 - 0.5, y10 / 10.0 + 0.5, o2, d2))
       sr = npx * norm(cross(d1 - d, d2 - d));
-    if (have_lag && cfg_.learn_timing) timing_.Record(grid_pc, o, d, hg, cam, b.peak >= kBright, sr, ids[i], no2[i]);
+    if (have_lag && cfg_.learn_timing) timing_.Record(grid_pc, o, d, hg, cam, b.peak >= kBright, sr);
     if (g_ray_dump) {
       V3 O = p + R * o, D = R * d;
       fprintf(g_ray_dump, "R %.6f %d %.6f %.6f %.6f %.7f %.7f %.7f %.6f %.6f %.6f %.1f %d\n", t, cam, O.x, O.y, O.z, D.x,
@@ -3445,9 +3247,8 @@ void Sync::Use(const Shot &f) {
     }
     if (w > kWmax) { spots_.fast++; continue; }
     bool bright = b.peak >= kBright;
-    solver_.Add(t, p + R * o, R * d, hg, cam, bright, sr, ids[i], no2[i]);  // dim ones too: they tell when the room is too light
-    if (no2[i]) spots_.steady++;
-    else if (bright || solver_.starved()) spots_.used++;
+    solver_.Add(t, p + R * o, R * d, hg, cam, bright, sr);  // dim ones too: they tell when the room is too light
+    if (bright || solver_.starved()) spots_.used++;
     else spots_.dim++;
   }
 }
@@ -3468,7 +3269,6 @@ std::string Sync::Describe(const Spots &a, const Spots &b) {
   part(b.still - a.still, "while the headset was still");
   part(b.fast - a.fast, "while it turned fast");
   part(b.big - a.big, "lamps or windows");
-  part(b.steady - a.steady, "lit too steadily for a 2.0 base station");
   part(b.other - a.other, "without a headset pose");
   part(b.dim - a.dim, "dim, kept for a room too light for the dots to saturate");
   part(b.unsettled - a.unsettled, "while openhouse's room settled");
@@ -3492,23 +3292,8 @@ void Sync::SetStationsRaw(const std::map<std::string, std::pair<V3, M3>> &raw) {
 }
 
 void Sync::SetChannels(const std::map<std::string, int> &ch) {
-  {
-    std::lock_guard<std::mutex> g(raw_m_);
-    if (channels_ == ch) return;
-    channels_ = ch;
-  }
-  std::vector<double> T;
-  bool all = true;
-  for (auto &kv : ch) {
-    if (double p = RotorPeriod(kv.second)) T.push_back(p);
-    else all = false;
-  }
-  std::sort(T.begin(), T.end());
-  T.erase(std::unique(T.begin(), T.end()), T.end());
-  std::lock_guard<std::mutex> g(net_);
-  rotors_ = T;
-  all_rotors_ = all;
-  timing_.SetLow(optics_.Low(), all);
+  std::lock_guard<std::mutex> g(raw_m_);
+  channels_ = ch;
 }
 
 // One or two base stations leave the level to SteamVR, and the cameras can't fix it (gravity.h); with three, an

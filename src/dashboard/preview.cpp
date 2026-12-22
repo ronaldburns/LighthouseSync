@@ -75,43 +75,36 @@ Model Sample(const char *kind) {
   Put(x.heartbeat, sizeof x.heartbeat, "T 1729713242 cams 4 fps 60.0 60.0 60.0 60.0 drop 0");
   Put(x.camera_info, sizeof x.camera_info,
       "XRService 2, cameras 0 /dev/video2 1280x960 bpl 1280, 1 /dev/video3 1280x960 bpl 1280, 2 /dev/video4 1280x960, 3 /dev/video5 1280x960");
-  x.spot_frames = 548120; x.spot_seen = 510511; x.spot_used = 80544; x.spot_still = 6120; x.spot_fast = 2210;
+  x.spot_frames = 548120; x.spot_seen = 92311; x.spot_used = 80544; x.spot_still = 6120; x.spot_fast = 2210;
   x.spot_big = 1508; x.spot_other = 1650; x.spot_dim = 279;
   x.ncam = 4;
   for (int i = 0; i < 4; i++) {
     LhsCam &c = x.cam[i];
     c.id = i; c.mean = 14 + i;
-    c.w = i < 2 ? 1056 : 640; c.h = i < 2 ? 1024 : 480; c.used = 1; c.last = 499.98; c.fps = 30; c.blob_rate = 41 + i * 3 + (i < 2 ? 160 : 0);
+    if (i < 2) { c.w = 1056; c.h = 1024; c.used = 0; continue; }  // the Frame's lower pair isn't read
+    c.w = 640; c.h = 480; c.used = 1; c.last = 499.98; c.fps = 30; c.blob_rate = 41 + i * 3;
   }
-  // the labelled spots: the head turning slowly between a high station and one on a low shelf, lamps, their glints on the
-  // floor, a controller's LEDs and a dim reflection
+  // the labelled spots: the head turning slowly under two stations, a lamp, a small bulb and a dim reflection
   LhsDotsHead &h = m.cams.head;
   m.cams.have = true;
-  h.aligned = 1; h.nst = 2; h.ncam = 4;
+  h.aligned = 1; h.nst = 2; h.ncam = 2;
   Put(h.serial[0], sizeof h.serial[0], "LHB-1A2B3C4D");
   Put(h.serial[1], sizeof h.serial[1], "LHB-5E6F7A8B");
   struct Light { float az, el; int kind, station, npx, peak, every; };
-  const Light lights[] = {{-38, 22, LHS_DOT_STATION, 0, 9, 255, 2}, {71, -14, LHS_DOT_STATION, 1, 7, 214, 3},
-                          {-12, 44, LHS_DOT_LAMP, -1, 620, 255, 1}, {28, 12, LHS_DOT_LIGHT, -1, 14, 255, 4},
-                          {-70, 35, LHS_DOT_DIM, -1, 6, 96, 2},     {47, 50, LHS_DOT_DIM, -1, 5, 70, 3},
-                          {-12, -41, LHS_DOT_STEADY, -1, 40, 255, 1}, {-58, 9, LHS_DOT_STEADY, -1, 12, 255, 1},
-                          {-58, -24, LHS_DOT_STEADY, -1, 10, 255, 1}, {33, -36, LHS_DOT_STEADY, -1, 8, 255, 1},
-                          {36, -38, LHS_DOT_STEADY, -1, 8, 255, 1},   {38, -35, LHS_DOT_STEADY, -1, 8, 255, 1},
-                          {35, -33, LHS_DOT_STEADY, -1, 8, 255, 1}};
-  h.st_az[0] = -38; h.st_el[0] = 22; h.st_az[1] = 71; h.st_el[1] = -14;
-  // the upper pair: 250 px/rad, looking 35 degrees to its side and 30 up; the lower: 480 px/rad, 30 to its side, 27 down
-  struct Lens { float side, up, f, cx, cy; };
-  auto lens = [](int cam) { return cam < 2 ? Lens{cam ? 30.f : -30.f, -27, 480, 528, 512} : Lens{cam == 3 ? 35.f : -35.f, 30, 250, 320, 240}; };
-  auto pixel = [&](int cam, float head, float az, float el, float &px, float &py) {
-    const Lens n = lens(cam);
-    const float mid = head + n.side, r = 3.14159265f / 180.f;
-    float a = (az - mid) * r, e = el * r, e0 = n.up * r;
+  const Light lights[] = {{-38, 22, LHS_DOT_STATION, 0, 9, 255, 2}, {84, 27, LHS_DOT_STATION, 1, 7, 214, 3},
+                          {-12, 44, LHS_DOT_LAMP, -1, 620, 255, 1}, {28, 12, LHS_DOT_LIGHT, -1, 14, 255, 1},
+                          {-70, 35, LHS_DOT_DIM, -1, 6, 96, 2},     {47, 50, LHS_DOT_DIM, -1, 5, 70, 3}};
+  h.st_az[0] = -38; h.st_el[0] = 22; h.st_az[1] = 84; h.st_el[1] = 27;
+  // a camera of 250 px/rad looking 35 degrees to its side and 30 up, as an angle from its middle
+  auto pixel = [](int cam, float head, float az, float el, float &px, float &py) {
+    const float mid = head + (cam == 2 ? -35.f : 35.f), r = 3.14159265f / 180.f;
+    float a = (az - mid) * r, e = el * r, e0 = 30 * r;
     float vx = cosf(e) * sinf(a), vy = sinf(e) * cosf(e0) - cosf(e) * cosf(a) * sinf(e0),
           vz = sinf(e) * sinf(e0) + cosf(e) * cosf(a) * cosf(e0);
     float rr = sqrtf(vx * vx + vy * vy), th = atan2f(rr, vz);
     float ux = rr > 0 ? vx / rr : 0, uy = rr > 0 ? -vy / rr : -1;
-    px = n.cx + ux * th * n.f; py = n.cy + uy * th * n.f;
-    if (px >= 0 && py >= 0 && px < 2 * n.cx && py < 2 * n.cy) return true;
+    px = 320 + ux * th * 250; py = 240 + uy * th * 250;
+    if (px >= 0 && py >= 0 && px < 640 && py < 480) return true;
     px = ux; py = uy;
     return false;
   };
@@ -122,8 +115,8 @@ Model Sample(const char *kind) {
   for (int f = 0; f <= kShots; f++) {
     const double t = m.now - 0.01 - (kShots - f) / 30.0;
     const float head = 6 - (kShots - f) * 0.35f;
-    for (int cam = 0; cam < 4; cam++)
-      for (int k = 0; k < (int)(sizeof lights / sizeof *lights); k++) {
+    for (int cam = 2; cam < 4; cam++)
+      for (int k = 0; k < 6; k++) {
         const Light &l = lights[k];
         float px, py;
         if ((f + k) % l.every || !pixel(cam, head, l.az, l.el, px, py)) continue;
@@ -142,19 +135,18 @@ Model Sample(const char *kind) {
       }
   }
   h.head_az = 6; h.head_el = 4;
-  for (int i = 0; i < 4; i++) {
+  for (int i = 0; i < 2; i++) {
     LhsCamView &c = h.cam[i];
-    const Lens n = lens(i);
-    c.id = i; c.t = m.now - 0.01; c.nedge = LHS_DOTS_EDGE;
+    c.id = 2 + i; c.t = m.now - 0.01; c.nedge = LHS_DOTS_EDGE;
     for (int k = 0; k < 2; k++) c.st[k].in_view = pixel(c.id, 6, h.st_az[k], h.st_el[k], c.st[k].x, c.st[k].y);
     for (int k = 0; k < LHS_DOTS_EDGE; k++) {
       const int side = LHS_DOTS_EDGE / 4, s4 = k / side;
       const float g = (float)(k % side) / side, r = 3.14159265f / 180.f;
-      const float cx[5] = {-n.cx, n.cx, n.cx, -n.cx, -n.cx}, cy[5] = {-n.cy, -n.cy, n.cy, n.cy, -n.cy};
+      const float cx[5] = {-320, 320, 320, -320, -320}, cy[5] = {-240, -240, 240, 240, -240};
       float ex = cx[s4] + (cx[s4 + 1] - cx[s4]) * g, ey = cy[s4] + (cy[s4 + 1] - cy[s4]) * g;
-      float th = sqrtf(ex * ex + ey * ey), a = th / n.f, vx = ex / th * sinf(a), vy = -ey / th * sinf(a), vz = cosf(a);
-      float e0 = n.up * r, y = vy * cosf(e0) + vz * sinf(e0), z = vz * cosf(e0) - vy * sinf(e0);
-      c.edge[k][0] = 6 + n.side + atan2f(vx, z) / r;
+      float th = sqrtf(ex * ex + ey * ey), a = th / 250, vx = ex / th * sinf(a), vy = -ey / th * sinf(a), vz = cosf(a);
+      float e0 = 30 * r, y = vy * cosf(e0) + vz * sinf(e0), z = vz * cosf(e0) - vy * sinf(e0);
+      c.edge[k][0] = 6 + (i ? 35.f : -35.f) + atan2f(vx, z) / r;
       c.edge[k][1] = atan2f(y, sqrtf(vx * vx + z * z)) / r;
     }
   }
@@ -173,7 +165,7 @@ Model Sample(const char *kind) {
   };
   dev(kDevHmd, "", "Steam Frame", 0.2f, 1.65f, 0.1f, 20, true);
   dev(kDevStation, "LHB-1A2B3C4D", "Valve SR Imp", -1.9f, 2.2f, -1.7f, -135, true);
-  dev(kDevStation, "LHB-5E6F7A8B", "Valve SR Imp", 1.8f, 0.4f, 1.6f, 45, true);
+  dev(kDevStation, "LHB-5E6F7A8B", "Valve SR Imp", 1.8f, 2.1f, 1.6f, 45, true);
   dev(kDevTracker, "LHR-2B7D4E90", "VIVE Tracker Pro MV", 0.1f, 1.0f, 0.15f, 0, true);
   dev(kDevTracker, "LHR-0F31A2B4", "VIVE Tracker Pro MV", 0.3f, 0.1f, 0.3f, 0, true);
   dev(kDevTracker, "LHR-77D0E911", "VIVE Tracker 3.0 MV", 0.05f, 0.1f, 0.2f, 0, false);
@@ -181,7 +173,7 @@ Model Sample(const char *kind) {
   // the devices' details, and five minutes of tracking with a few losses
   m.have_room = true;
   LhsRoom &rm = m.room;
-  rm.magic = LHS_ROOM_MAGIC; rm.version = LHS_ROOM_VERSION; rm.settled = rm.levelled = 1; rm.spot_steady = 418200;
+  rm.magic = LHS_ROOM_MAGIC; rm.version = LHS_ROOM_VERSION; rm.settled = rm.levelled = 1;
   auto rst = [&](const char *serial, int visible, int placed, int used, double sigma) {
     LhsRoomStation &t = rm.st[rm.nst++];
     Put(t.serial, sizeof t.serial, serial);

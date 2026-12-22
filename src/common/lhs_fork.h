@@ -45,7 +45,8 @@ struct LhsBlob {
 struct LhsCam {
   int32_t id;         // lhsight's camera number
   int32_t w, h;       // image size from the calibration, 0: not known yet
-  int32_t used;       // 1: its sightings count for the alignment, 0: left out (the Frame's lower pair without a 2.0 base station), -1: not known, LHS_CAM_COPY + n: left out, it sends camera n's picture
+  int32_t used;       // 1: its sightings count for the alignment, 0: left out (the Frame's lower pair), -1: not known,
+                      // LHS_CAM_COPY + n: left out, it sends camera n's picture
   double last;        // driver clock (s) of its newest frame line
   double fps;         // frame lines/s
   double blob_rate;   // bright spots/s
