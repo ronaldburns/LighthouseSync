@@ -81,7 +81,18 @@ jobs:
           base=${VERSION%.*}
           latest="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/latest/download"
           previous=$(git tag -l 'v[0-9]*' --merged HEAD --sort=-v:refname | head -n 1)
+          # This version's part of CHANGELOG.md goes first: the dashboard and Magisk show the notes from the top. Without
+          # one, the commits further down have to do
+          new=$(awk -v v="$VERSION" '/^## /{ on = $2 == v; next } on' CHANGELOG.md)
           {
+            if [ -n "$new" ]; then
+              echo "## What's new"
+              printf '%s\n\n' "$new"
+              echo "Everything before this version is in the [changelog]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/v$VERSION/CHANGELOG.md)."
+              echo
+              echo "### About this release"
+              echo
+            fi
             echo "LighthouseSync $VERSION, built from [\`${GITHUB_SHA::7}\`]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA) on [QuestLHSync](https://github.com/CreoleVR/QuestLHSync) $base. LighthouseSync is a fork of QuestLHSync with its own dashboard, installers and updates, and CreoleVR doesn't support it."
             echo
             echo "### Install or update"

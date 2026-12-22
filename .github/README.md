@@ -6,20 +6,52 @@ The headset's tracking cameras see your SteamVR base stations, and that keeps
 the lighthouse space aligned with the headset's while you play.
 
 LighthouseSync is a fork of [QuestLHSync](https://github.com/CreoleVR/QuestLHSync)
-by CreoleVR. The alignment itself is QuestLHSync's, and the fork follows its
-updates. Around it, the fork adds a full dashboard, support for OpenHouse, base
-station power, easier installs and automatic updates.
+by CreoleVR. The alignment comes from QuestLHSync, and the fork follows its
+updates. It adds a full dashboard, base stations on the floor, OpenHouse, base
+station power, one-line installs and automatic updates.
 
 ![The Overview page: the headset, the alignment, the base stations and recent activity](../docs/lighthousesync/overview.png)
 
 **[Install](#install)** ·
-**[What's different](#whats-different-from-questlhsync)** ·
+**[Why this one](#why-use-this-instead-of-questlhsync)** ·
 **[A look around](#a-look-around)** ·
 **[OpenHouse](#openhouse)** ·
 **[Updates](#updates)** ·
+**[Changelog](../CHANGELOG.md)** ·
 **[Latest release](https://github.com/ronaldburns/LighthouseSync/releases/latest)**
 
-## What's different from QuestLHSync
+## Why use this instead of QuestLHSync?
+
+Both use the same method to line your trackers up with your headset.
+LighthouseSync is for you if:
+
+- **You want to know why tracking went wrong.** See which tracker dropped out and
+  when, its battery, which dongle it's on, and which lamp or window is confusing
+  the cameras.
+- **Some of your base stations are on the floor or a shelf.** On a Steam Frame, all
+  four tracking cameras look for them instead of only the upper two.
+- **Your room has lamps, windows or shiny floors.** Lights that don't blink like a
+  2.0 base station are left out.
+- **Your base stations get bumped or moved.** A moved one is picked up at its new
+  place, without the alignment starting over again and again.
+- **You use OpenHouse, or want to.** It works with that or with SteamVR's own driver,
+  and notices by itself which one is running.
+- **You want your base stations to sleep when you stop playing.** 2.0 ones can wake
+  and sleep with SteamVR.
+- **You'd rather not keep up with new versions.** The Steam Frame updates itself, and
+  the PC offers new versions with what changed.
+- **You don't want to edit settings files.** Everything is in the dashboard, on the
+  desktop and in VR.
+
+QuestLHSync is the original, and the better pick if you want the smaller program and
+its author's own support. CreoleVR doesn't support LighthouseSync, so please don't
+report its problems there.
+
+Trying it is easy to undo. It installs in place of QuestLHSync and keeps your saved
+base stations and settings. To go back, [uninstall](#uninstall) it and install
+QuestLHSync again.
+
+### Side by side
 
 Compared with QuestLHSync 1.28:
 
@@ -45,9 +77,7 @@ It also has tracking fixes of its own:
 - A bad first measurement between two base stations no longer sticks. It could
   leave trackers a foot or two off after a fresh install.
 
-LighthouseSync installs where QuestLHSync does and keeps its file names, so it
-replaces an existing QuestLHSync in place and keeps your saved base stations and
-settings.
+What changed in each version is in the [changelog](../CHANGELOG.md).
 
 ## A look around
 
@@ -280,6 +310,9 @@ gh attestation verify LighthouseSync-steamvr-1.26.1.zip --repo ronaldburns/Light
   v1.27.1 after QuestLHSync 1.27 is merged.
 - **Pull requests** run the Build workflow. Its artifacts have a development
   build (which doesn't update itself) and PNGs of every dashboard page.
+- **Release notes** start with the version's part of [CHANGELOG.md](../CHANGELOG.md),
+  so add one before merging. Each paragraph there is one line, because GitHub keeps
+  line breaks in release notes.
 - **Upstream Sync** checks QuestLHSync every day and opens a pull request with
   its new commits, built. Merge it with **Create a merge commit**, so the next
   sync doesn't conflict with rewritten commits. The pull request follows

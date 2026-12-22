@@ -230,8 +230,9 @@ Model Sample(const char *kind) {
   m.upd.published = "2026-12-30";
   m.upd.checked = "21:40";
   m.upd.notes =
-      "## Fixes\n- The tracking view keeps base stations SteamVR lost for a moment.\n- Settings changed in VR save right "
-      "away.\n\n## Upstream\n- QuestLHSync 1.99: faster first lock on the Steam Frame.";
+      "## What's new\n\n**Fixed**\n\n- **The tracking view** keeps base stations SteamVR lost for a moment.\n- Settings changed in VR save "
+      "right away.\n\n**From QuestLHSync**\n\n- [QuestLHSync 1.99](https://example.com/releases): faster first lock on the "
+      "Steam Frame.\n\nEverything before this version is in the [changelog](https://example.com).\n\n### About this release\n";
   m.prefs.developer = true;
   m.data_dir = "C:\\Users\\you\\AppData\\Local\\QuestLHSync";
   for (int i = 0; i < 60; i++)

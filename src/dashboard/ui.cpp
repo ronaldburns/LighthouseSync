@@ -1436,8 +1436,17 @@ void PageSettings(Model &m, View &v, Actions &a) {
 
 // ---------------------------------------------------------------- updates
 
-// release notes, as plain text: no markdown marks
-std::string Plain(const std::string &md, size_t max) {
+// release notes, as plain text: no markdown marks, only a link's text, and nothing from the install steps on
+std::string Plain(std::string md, size_t max) {
+  if (const std::string h = "## What's new\n"; md.compare(0, h.size(), h) == 0) md.erase(0, h.size());  // the card says so
+  md.erase(0, md.find_first_not_of("\r\n"));
+  for (const char *end : {"\nEverything before this version", "\n### About this release", "\n### Install or update"})
+    if (size_t at = md.find(end); at != std::string::npos && at > 0) md.resize(at);
+  for (size_t a = 0; (a = md.find('[', a)) != std::string::npos; a++) {
+    size_t m = md.find("](", a), z = m == std::string::npos ? m : md.find(')', m);
+    if (z == std::string::npos || md.find('\n', a) < z) continue;
+    md = md.substr(0, a) + md.substr(a + 1, m - a - 1) + md.substr(z + 1);
+  }
   std::string out, line;
   auto flush = [&] {
     size_t i = 0;
@@ -1544,7 +1553,7 @@ void PageUpdates(Model &m, View &v, Actions &a) {
     Divider();
     Text(F("What's new in %s", u.latest.c_str()).c_str(), col::text, g_fonts.medium, kBody);
     Gap(2);
-    Wrapped(Plain(u.notes, 1600).c_str(), col::dim, kBody);
+    Wrapped(Plain(u.notes, 6000).c_str(), col::dim, kBody);
   }
   CardEnd();
 
