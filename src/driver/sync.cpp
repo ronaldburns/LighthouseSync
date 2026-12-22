@@ -2587,10 +2587,14 @@ bool Solver::Level(V3 pivot, LevelR &out) {
   std::vector<V3> P, Zq;
   Predict(x, S, Z, P, Zq);
   std::vector<double> in;
+  int secs = 0;
+  double last = -kInf;
   for (size_t n = 0; n < r.size(); n++) {
     int k; double a;
     Nearest(P, Zq, r.O[n], r.D[n], k, a);
-    if (a < INLIER) in.push_back(a);
+    if (a >= INLIER) continue;
+    in.push_back(a);
+    if (r.T[n] - last >= 1) { last = r.T[n]; secs++; }
   }
   if (held < LEVEL_STATIONS || in.empty()) return false;
   double med = Median(in);
@@ -2598,6 +2602,7 @@ bool Solver::Level(V3 pivot, LevelR &out) {
   out.x = x;
   out.tilt = L;
   out.stations = held;
+  out.seconds = secs;
   out.med = med;
   return true;
 }
@@ -3575,12 +3580,16 @@ bool Sync::GravityFrame(M3 &C, M3 &turn, std::string &key) {
 // sightings) is off by 0.15 deg, and the next one 0.2 deg away: each one moves the level by its share of all the
 // readings so far (up to kLevelMemory), so the level settles instead of following the last reading. One further from
 // it than kLevelJump says the level moved (SteamVR re-solved its base stations): it is taken whole and starts over.
+// A reading of fewer than kLevelSeconds is rough: it counts only if there's no level yet, or if it's further from it
+// than rough readings are off (kLevelRough). The first good one replaces it (level_n 0).
 void Sync::LevelStep(const std::map<std::string, std::pair<V3, M3>> &raw, double now) {
   if (!sfile_.autogen || frame_.ok() != 1 || !solver_.has_x() || now - lock_time_ < kLevelSettle) return;
   if (!(BodyDist(solver_.x()) < kLevelBody)) return;
   Solver::LevelR lv;
   if (!solver_.Level(sfile_.anchor_p, lv)) return;
   double step = RotDeg(lv.tilt);
+  const bool none = sfile_.level_n == 0 && RotDeg(sfile_.level) < 0.001, rough = lv.seconds < kLevelSeconds;
+  if (rough && !none && step < kLevelRough) return;
   if (RotDeg(lv.tilt * sfile_.level) > kMaxRot) return;  // past what a level can be
   bool moved = sfile_.level_n > 0 && step > kLevelJump;
   if (!moved && sfile_.level_n > 0 && now - level_read_ < kLevelEvery) return;  // a move is followed at once
@@ -3593,7 +3602,7 @@ void Sync::LevelStep(const std::map<std::string, std::pair<V3, M3>> &raw, double
   M3 part = ToM3(Quat{std::cos(half * share), q.x * k, q.y * k, q.z * k});
   M3 L = part * sfile_.level;
   sfile_.level = L;
-  sfile_.level_n = n + 1;
+  sfile_.level_n = rough ? 0 : n + 1;
   sfile_.SaveAuto(Join(cfg_.dir, "stations.json"));
   frame_.Update(raw);
   for (auto &kv : raw) {
@@ -3605,7 +3614,7 @@ void Sync::LevelStep(const std::map<std::string, std::pair<V3, M3>> &raw, double
   x[0] += share * Wrap(lv.x[0] - x[0]);
   for (int i = 1; i < 4; i++) x[i] += share * (lv.x[i] - x[i]);
   solver_.Relevel(x);
-  Rec(now, "I level3 %.4f %.4f %d %.4f", step, step * share, sfile_.level_n, lv.med);
+  Rec(now, "I level3 %.4f %.4f %d %.4f %d", step, step * share, sfile_.level_n, lv.med, lv.seconds);
   if (moved)
     log_(Fmt("lighthouse frame levelled with the headset: tilted %.2f deg, too far from the level so far to be its "
              "scatter: the level moved, its mean starts over (%.2f deg in all), %d base stations within %.2f deg", step,

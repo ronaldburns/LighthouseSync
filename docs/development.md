@@ -73,7 +73,7 @@ a picture of every dashboard page.
   together, and running it shows how they'll look:
 
   ```sh
-  VERSION=1.28.4 bash lhs/release_notes.sh
+  VERSION=1.28.5 bash lhs/release_notes.sh
   ```
 
   Start a page with a short `## TLDR` and put the rest under `## In detail`. The dashboard shows only the TLDR. Write each

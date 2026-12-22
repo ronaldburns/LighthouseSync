@@ -17,7 +17,7 @@ body:
     attributes:
       label: LighthouseSync version
       description: At the top left of the dashboard.
-      placeholder: 1.28.3
+      placeholder: 1.28.4
     validations:
       required: true
   - type: dropdown

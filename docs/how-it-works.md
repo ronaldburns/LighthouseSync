@@ -55,6 +55,11 @@ things happened:
 The spots from just before the jump tell which it was. If they can't, the alignment stays as it is. Either way, the
 spots that come after can still overrule it.
 
+**Which way is level.** With three or more base stations, the cameras also show whether the base stations' space is tilted
+against the headset's. That takes a while to tell: from half a minute of sightings it's right within about 0.4°, but from
+a few seconds it can be 1° wrong. So a short look only counts if there's no level yet, or if it's off by more than such a
+mistake.
+
 **Lamps and reflections.** A lamp is a bright spot too. Most are told apart by size, since a base station's light comes
 from a tiny opening. On a Steam Frame with only 2.0 base stations there's a second test: a base station is lit in only
 some of a camera's pictures, and a light that's in nearly every one is a lamp or its reflection.
@@ -65,21 +70,25 @@ out.
 
 ## How well it works
 
-Measured in December 2026, in one room with four 2.0 base stations and a Steam Frame, over two and a half
-minutes of walking around. That includes looking at odd angles, and leaving the room and coming back. A tracker was fixed
-to the headset, so where SteamVR had the tracker shows where the headset really was. The recording runs through the same
-code as the release.
+Measured in December 2026, in one room with four 2.0 base stations and a Steam Frame, on two walks around it: two and a
+half minutes with SteamVR's own lighthouse driver, and one and a half with OpenHouse. Both include looking at odd angles,
+and leaving the room and coming back. A tracker was fixed to the headset, so where the lighthouse driver had the tracker
+shows where the headset really was. The recordings run through the same code as the release.
 
-| On the recording | |
-| --- | --- |
-| How far the alignment is off, middle case | 2.4 cm |
-| How far it's off, 95% of the time | 7.5 cm or less |
-| First alignment, without a saved one | After 18 to 24 seconds |
-| Light spots clearly from other lights | 745, of which the lamp test left out 280 |
-| Spots within a degree of a base station | 2,589, of which the lamp test left out none |
+| On the recordings | SteamVR's driver | OpenHouse |
+| --- | --- | --- |
+| How far the alignment is off, middle case | 2.7 cm | 2.3 cm |
+| How far it's off, 95% of the time | 7.0 cm or less | 10.5 cm or less |
+| The same, starting without a saved alignment | 1.9 cm, 4.9 cm or less | 2.6 cm, 7.8 cm or less |
+| First alignment, without a saved one | After 24 seconds | After 23 seconds |
 
-The accuracy is the same as in 1.28.2. It includes the errors of SteamVR's own tracking and of the headset's, so the
-alignment alone is probably better than this.
+That's one walk each, so it doesn't say which driver is better. The numbers include the errors of the lighthouse driver's
+tracking and of the headset's, so the alignment alone is probably better than this.
+
+On the first walk, 727 light spots clearly came from other lights, and the lamp test left out 279 of them. Of the 3,063
+within a degree of a base station, it left out none.
+
+Until 1.28.4 this page said 2.4 cm and 7.5 cm. Those were calculated with a camera timing the headset doesn't have.
 
 | When something changes | Before 1.28.3 | Now |
 | --- | --- | --- |
@@ -90,8 +99,9 @@ alignment alone is probably better than this.
 The first row is the whole driver running under a stand-in for SteamVR. For the second, jumps were added to the real
 recording. The third is simulated.
 
-**Read these with care:** it's one room, one headset and one set of base stations. Yours can do better or worse. OpenHouse,
-rooms with 1.0 and 2.0 base stations, and the headset's own jumps haven't been tested on real hardware.
+**Read these with care:** it's one room, one headset and one set of base stations. Yours can do better or worse. Rooms with
+both 1.0 and 2.0 base stations haven't been tested on real hardware, and following the headset's own jumps hasn't been
+measured on it.
 
 ## What it can't do
 

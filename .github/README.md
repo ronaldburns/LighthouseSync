@@ -22,7 +22,7 @@ automatic updates.
 **[Questions](#questions)** ·
 **[Guide](../docs/guide.md)** ·
 **[Troubleshooting](../docs/troubleshooting.md)** ·
-**[What's new in 1.28.3](../docs/releases/1.28.3.md)**
+**[What's new in 1.28.4](../docs/releases/1.28.4.md)**
 
 ## What it does
 
@@ -90,13 +90,14 @@ Compared with QuestLHSync 1.28:
 
 ### Measured, not guessed
 
-Changes to the tracking are tested on a recording from a real Steam Frame, with a tracker
+Changes to the tracking are tested on recordings from a real Steam Frame, with a tracker
 fixed to the headset to show where it really was, and in 24 simulated rooms.
 
 | | |
 | --- | --- |
-| How far the alignment is off | 2.4 cm in the middle case, 7.5 cm or less 95% of the time |
-| First alignment, looking around | 18 to 24 seconds |
+| How far the alignment is off, with SteamVR's driver | 2.7 cm in the middle case, 7.0 cm or less 95% of the time |
+| The same with OpenHouse | 2.3 cm, 10.5 cm or less |
+| First alignment, looking around | About 24 seconds |
 | Trackers off after SteamVR moves its base stations | About 2 ms, from 0.3 to 0.8 s before |
 | Simulated rooms full of lamps with a wrong alignment at some point | None of 22, from 12 before |
 
@@ -177,8 +178,8 @@ The [guide](../docs/guide.md) has the details, settings, updates and uninstallin
 [OpenHouse](https://github.com/YusufOzmen01/openhouse) is an open replacement for SteamVR's own
 lighthouse driver. With its Doorman firmware, one dongle runs up to ten trackers and controllers,
 and it can use 1.0 and 2.0 base stations in one room. LighthouseSync works with either driver, so
-there's nothing to set. It's tested with simulated rooms and data so far, not yet with real
-hardware. More in the [OpenHouse guide](../docs/openhouse.md).
+there's nothing to set. It's tested on real hardware with 2.0 base stations. Mixed rooms are only
+tested with simulated data so far. More in the [OpenHouse guide](../docs/openhouse.md).
 
 ## Questions
 
@@ -212,7 +213,7 @@ Overview page. See [troubleshooting](../docs/troubleshooting.md#color-cameras-on
 | [Report a problem or an idea](https://github.com/ronaldburns/LighthouseSync/issues/new/choose) | When troubleshooting didn't help, or something is missing |
 | [OpenHouse](../docs/openhouse.md) | Several trackers on one dongle, and mixed base stations |
 | [How it works](../docs/how-it-works.md) | The method, the measurements and the limits |
-| [Release notes](../docs/releases/1.28.3.md) and [changelog](../CHANGELOG.md) | What changed in each version |
+| [Release notes](../docs/releases/1.28.4.md) and [changelog](../CHANGELOG.md) | What changed in each version |
 | [Security and privacy](SECURITY.md) | What it sends, who can connect, and checking downloads |
 | [Contributing](CONTRIBUTING.md) and [development](../docs/development.md) | Building it, how releases are made, and making your own fork |
 

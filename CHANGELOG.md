@@ -2,6 +2,14 @@
 
 What LighthouseSync changed, newest first. The first two numbers of a version are the QuestLHSync version it's built on, so 1.28.3 is QuestLHSync 1.28 with LighthouseSync's own changes. QuestLHSync's changes are in [its releases](https://github.com/CreoleVR/QuestLHSync/releases).
 
+## 1.28.4 (2026-12-22)
+
+- **The room no longer tips by mistake.** With three or more base stations, LighthouseSync works out which way is level from what the headset's cameras see. After the headset's tracking slipped, or you came back into the room, it could judge that from a few seconds and be about 1° wrong for a while. That moved trackers by up to 2 cm for every metre from the main base station. Now it takes half a minute's worth of sightings, or a difference too big to be a mistake.
+- **OpenHouse is tested on real hardware,** with one dongle, 2.0 base stations and a Steam Frame. The trackers line up about as well as with SteamVR's own driver.
+- **Corrected accuracy numbers.** The ones published with 1.28.3 were calculated with the wrong camera timing. [How it works](docs/how-it-works.md#how-well-it-works) has the right ones.
+
+Everything in detail: [release notes for 1.28.4](docs/releases/1.28.4.md).
+
 ## 1.28.3 (2026-12-22)
 
 - **Trackers stay put.** SteamVR corrects its base stations' places while you play, and every tracker used to jump with them for up to a second. That's now corrected in about 2 ms.
