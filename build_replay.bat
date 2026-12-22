@@ -13,6 +13,6 @@ cl /nologo /O2 /EHsc /std:c++17 /MT /W3 /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /Fo
   src\tools\replay.cpp src\driver\sync.cpp /Fe:out\qlhs_replay.exe /link /NOLOGO || exit /b 1
 echo built out\qlhs_replay.exe
 if not exist build\nettest mkdir build\nettest
-cl /nologo /O2 /EHsc /std:c++17 /MT /W3 /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /DWIN32_LEAN_AND_MEAN /utf-8 /Fobuild\nettest\ ^
-  src\tools\nettest.cpp src\driver\net.cpp src\driver\sync.cpp ws2_32.lib iphlpapi.lib /Fe:out\qlhs_nettest.exe /link /NOLOGO || exit /b 1
+cl /nologo /O2 /EHsc /std:c++17 /MT /W3 /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /DWIN32_LEAN_AND_MEAN /utf-8 /Ithird_party\openvr\headers /Fobuild\nettest\ ^
+  src\tools\nettest.cpp src\driver\net.cpp src\driver\sync.cpp src\driver\lhs_driver.cpp ws2_32.lib iphlpapi.lib /Fe:out\qlhs_nettest.exe /link /NOLOGO || exit /b 1
 echo built out\qlhs_nettest.exe

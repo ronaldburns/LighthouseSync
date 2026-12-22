@@ -13,6 +13,7 @@
 
 #include "../common/lhs_dots.h"
 #include "../common/lhs_fork.h"
+#include "../common/lhs_room.h"
 #include "json.h"
 #include "lhs_driver.h"
 #include "net.h"
@@ -27,6 +28,7 @@ const char *kSection = "driver_questlhsync";
 LogFn g_log;
 HANDLE g_map;
 LhsExtra *g_x;
+LhsRoom *g_r;  // the base stations' source (lhs_room.h)
 
 // from the headset link's thread, under g_m
 std::mutex g_m;
@@ -40,7 +42,7 @@ struct Cam {
   double fps = 0, blob_rate = 0;
 };
 std::map<int, Cam> g_cams;
-std::string g_module, g_heartbeat, g_caminfo;
+std::string g_module, g_fw, g_heartbeat, g_caminfo;
 double g_heartbeat_t = -1;
 long g_lines = 0, g_lines_at = 0;
 double g_lps = 0, g_rate_t = 0;
@@ -183,7 +185,9 @@ void OnDots(const Sync::DotFrame &f) {
     a.y = (float)(a.in_view ? y + 0.5 : n > 0 ? c.y / n : -1);
   }
   int64_t n = g_d->n;
-  for (const auto &b : f.dots) {
+  for (size_t di = 0; di < f.dots.size(); di++) {
+    const auto &b = f.dots[di];
+    const bool lamp = di < f.lamp.size() && f.lamp[di];
     LhsDot &o = g_d->ring[n % LHS_DOTS_RING];
     const int npx = b[2], peak = b[3];
     auto s16 = [](int q) { return (int16_t)std::clamp(q, 0, 32767); };
@@ -195,7 +199,7 @@ void OnDots(const Sync::DotFrame &f) {
     o.peak = s16(peak);
     o.cam = (int8_t)f.cam;
     o.station = -1;
-    o.kind = npx > kMaxPx ? LHS_DOT_LAMP : peak >= kBright ? LHS_DOT_LIGHT : LHS_DOT_DIM;
+    o.kind = npx > kMaxPx || lamp ? LHS_DOT_LAMP : peak >= kBright ? LHS_DOT_LIGHT : LHS_DOT_DIM;
     // the same rays, gate and size check as the solver's (Sync::Use, Solver::Support)
     V3 at, d, at1, d1, at2, d2;
     const double x = b[0] / 10.0 - 0.5, y = b[1] / 10.0 - 0.5;
@@ -207,7 +211,7 @@ void OnDots(const Sync::DotFrame &f) {
       if (f.optics->Ray(f.cam, x + 1, y, at1, d1) && f.optics->Ray(f.cam, x, y + 1, at2, d2)) sr = npx * norm(cross(d1 - d, d2 - d));
       int k = 0;
       if (!g_placed.empty()) Solver::Nearest(g_placed, g_facing, eye, D, k, off);
-      if (npx <= kMaxPx && off < Solver::INLIER && FromStation(sr, g_placed[k], eye, f.dot_size)) {
+      if (npx <= kMaxPx && !lamp && off < Solver::INLIER && FromStation(sr, g_placed[k], eye, f.dot_size)) {
         o.kind = LHS_DOT_STATION;
         o.station = (int8_t)k;
         V3 to = g_placed[k] - eye;
@@ -324,6 +328,13 @@ void Init(LogFn log) {
     Copy(g_x->repo, sizeof g_x->repo, LHS_REPO);
     g_x->connected_for = g_x->heartbeat_age = -1;
   }
+  static HANDLE rmap = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(LhsRoom), LHS_ROOM_NAME);
+  if (rmap) g_r = (LhsRoom *)MapViewOfFile(rmap, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(LhsRoom));
+  if (g_r) {
+    memset((void *)g_r, 0, sizeof(LhsRoom));
+    g_r->magic = LHS_ROOM_MAGIC;
+    g_r->version = LHS_ROOM_VERSION;
+  }
   g_dmap = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(LhsDots), LHS_DOTS_NAME);
   if (g_dmap) g_d = (LhsDots *)MapViewOfFile(g_dmap, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(LhsDots));
   if (g_d) {
@@ -350,6 +361,52 @@ void Watch(Sync &sync) {
   if (g_d) sync.on_dots = OnDots;
 }
 
+void OnRoom(double now, const OpenhouseRoom::State &s, Sync &sync) {
+  static double last = -1;
+  if (!g_r || (last >= 0 && now - last < 0.25)) return;
+  last = now;
+  LhsRoom o{};
+  o.source = s.room ? LHS_ROOM_OPENHOUSE : LHS_ROOM_STEAMVR;
+  o.updated = now;
+  o.settled = s.settled;
+  o.levelled = s.levelled;
+  o.still_for = s.still_for;
+  o.moves = (int64_t)s.moves;
+  o.spot_unsettled = sync.spots().unsettled;
+  {
+    std::lock_guard<std::mutex> g(g_m);
+    Copy(o.headset_fw, sizeof o.headset_fw, g_fw);
+  }
+  if (s.room) {
+    Copy(o.room, sizeof o.room, std::string(s.room->room, strnlen(s.room->room, sizeof s.room->room)));
+    for (int i = 0; i < s.room->count && i < OPENHOUSE_ROOM_MAX_BASES && o.nst < LHS_ROOM_STATIONS; i++) {
+      const openhouse_room_base &b = s.room->bases[i];
+      const std::string serial(b.serial, strnlen(b.serial, sizeof b.serial));
+      LhsRoomStation &t = o.st[o.nst++];
+      Copy(t.serial, sizeof t.serial, serial);
+      t.visible = b.visible != 0;
+      t.placed = b.placed != 0;
+      t.used = s.used->count(serial) != 0;
+      t.origin = b.origin != 0;
+      t.sigma = b.placed ? b.sigma : -1;
+    }
+  } else {
+    for (auto &kv : *s.used) {
+      if (o.nst == LHS_ROOM_STATIONS) break;
+      LhsRoomStation &t = o.st[o.nst++];
+      Copy(t.serial, sizeof t.serial, kv.first);
+      t.visible = t.placed = t.used = 1;
+      t.sigma = -1;
+    }
+  }
+  InterlockedIncrement((volatile LONG *)&g_r->seq);  // odd: writing
+  MemoryBarrier();
+  const size_t from = offsetof(LhsRoom, source);
+  memcpy((char *)g_r + from, (const char *)&o + from, sizeof o - from);
+  MemoryBarrier();
+  InterlockedIncrement((volatile LONG *)&g_r->seq);
+}
+
 void OnLine(double now, const std::string &line) {
   if (line.size() < 2 || line[1] != ' ') return;
   std::lock_guard<std::mutex> g(g_m);
@@ -363,6 +420,8 @@ void OnLine(double now, const std::string &line) {
     case 'I': OnInfo(line); break;
     case 'H':  // a new stream, maybe another headset
       g_module = Field(line, "module");
+      g_fw = Field(line, "fw");
+      std::replace(g_fw.begin(), g_fw.end(), '_', ' ');
       g_cams.clear();
       g_heartbeat.clear();
       g_caminfo.clear();
@@ -464,7 +523,8 @@ void Tick(double now, Sync &sync, const HeadsetLink &link, const std::function<v
     o.id = kv.first;
     o.w = c.w;
     o.h = c.h;
-    o.used = c.used;
+    const int copy = sync.CopyOf(kv.first);
+    o.used = copy >= 0 ? LHS_CAM_COPY + copy : c.used;
     o.last = c.last;
     o.fps = c.fps;
     o.blob_rate = c.blob_rate;

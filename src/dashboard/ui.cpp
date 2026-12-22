@@ -59,11 +59,22 @@ StateLine State(const Model &m) {
       return {"No camera frames", "Connected, but the tracking cameras send nothing. Put the headset on or wake it.",
               col::bad};
     case QLHS_NO_STATIONS:
+      if (Openhouse(m))
+        return {"Waiting for OpenHouse's base stations",
+                "OpenHouse is still working out where they are. Move a tracker or controller around the room until it has "
+                "placed at least two. The Devices page shows how far it is.",
+                col::warn};
       return {"Waiting for base stations",
               "SteamVR shows base stations only while a lighthouse device, such as a tracker or controller, is on. Turn "
               "one on.",
               col::warn};
     case QLHS_ACQUIRING:
+      if (Openhouse(m) && m.have_room && !m.room.settled)
+        return {"Waiting for OpenHouse's room to settle",
+                m.room.levelled ? "It's still adjusting where the base stations are. This takes a few seconds."
+                                : "It's still finding which way is level. In a new room this can take two minutes with a tracker or "
+                                  "controller moving.",
+                col::warn};
       return {"Finding the base stations",
               s.head_still == 2 ? "SteamVR isn't getting your head's motion. Is SteamVR's view in the headset, not a "
                                   "desktop view?"
@@ -227,7 +238,8 @@ void Sidebar(Model &m, View &v) {
     int page;
     const char *label;
   };
-  static const Item main[] = {{kOverview, "Overview"}, {kStations, "Base stations"}, {kTracking, "Tracking view"},
+  static const Item main[] = {{kOverview, "Overview"}, {kStations, "Base stations"}, {kDevices, "Devices"},
+                              {kTracking, "Tracking view"},
                               {kSettings, "Settings"}, {kUpdates, "Updates"}};
   static const Item dev[] = {{kCameras, "Cameras"}, {kDiagnostics, "Diagnostics"}, {kLog, "Log"}};
   for (const Item &it : main) {
@@ -302,9 +314,11 @@ std::string StationLine(const Model &m, const QlhsStation &st, bool has) {
 void StationsCard(const Model &m) {
   const QlhsStatus &s = m.st;
   bool has = s.locked || s.nfit > 0 || s.yaw_deg != 0;
-  CardTitle("Base stations", F("%d in SteamVR", s.nst).c_str());
+  CardTitle("Base stations", F(Openhouse(m) ? "%d from OpenHouse" : "%d in SteamVR", s.nst).c_str());
   if (s.nst == 0) {
-    Wrapped("None in SteamVR yet. They show up while a tracker or controller is on.", col::dim, kBody);
+    Wrapped(Openhouse(m) ? "OpenHouse hasn't placed one yet. Move a tracker or controller around the room."
+                         : "None in SteamVR yet. They show up while a tracker or controller is on.",
+            col::dim, kBody);
     return;
   }
   int n = std::min(s.nst, 5);
@@ -335,6 +349,8 @@ void StationsCard(const Model &m) {
   }
   if (s.nst > n) Text(F("and %d more", s.nst - n).c_str(), col::faint, g_fonts.body, kSmall);
 }
+
+bool CopiedCamera(const Model &m);
 
 void PageOverview(Model &m, View &v, Actions &a) {
   const QlhsStatus &s = m.st;
@@ -380,7 +396,8 @@ void PageOverview(Model &m, View &v, Actions &a) {
     Gap(4);
   }
   if (m.upd.state == kUpdAvailable) {
-    if (Notice(F("LighthouseSync %s is available.", m.upd.latest.c_str()).c_str(), col::accent, "See what's new"))
+    if (Notice((m.upd.other ? F("%s from %s is available.", m.upd.latest.c_str(), m.upd.repo.c_str())
+                            : F("LighthouseSync %s is available.", m.upd.latest.c_str())).c_str(), col::accent, "See what's new"))
       v.page = kUpdates;
     Gap(4);
   } else if (m.upd.state == kUpdInstalled) {
@@ -397,6 +414,7 @@ void PageOverview(Model &m, View &v, Actions &a) {
     Notice("Some settings you changed take effect after SteamVR restarts.", col::warn);
     Gap(4);
   }
+  if (CopiedCamera(m)) Gap(4);
 
   float gap = S(16), cw = IM_TRUNC((W - gap * 2) / 3);
   CardsBegin();
@@ -778,6 +796,554 @@ void PageTracking(Model &m, View &v, Actions &) {
   ImGui::Dummy(ImVec2(W, H));
 }
 
+// ---------------------------------------------------------------- devices
+
+struct Col {
+  const char *name;
+  float w;  // at 100%, 0: the rest
+};
+
+// a table like the base stations': one row height, cells centred. at(c) moves to a cell
+struct Grid {
+  float rh, y0 = 0;
+  bool open;
+  Grid(const char *id, const std::vector<Col> &cols, float row_h) : rh(S(row_h)) {
+    ImGuiTableFlags tf = ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoPadOuterX;
+    open = ImGui::BeginTable(id, (int)cols.size(), tf, ImVec2(InnerWidth(), 0));
+    if (!open) return;
+    for (const Col &c : cols)
+      ImGui::TableSetupColumn(c.name, c.w > 0 ? ImGuiTableColumnFlags_WidthFixed : ImGuiTableColumnFlags_WidthStretch, S(c.w));
+    ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
+    for (int c = 0; c < (int)cols.size(); c++) {
+      ImGui::TableSetColumnIndex(c);
+      Text(cols[c].name, col::faint, g_fonts.medium, kSmall);
+    }
+  }
+  ~Grid() { if (open) ImGui::EndTable(); }
+  void Row() {
+    ImGui::TableNextRow(0, rh);
+    ImGui::TableSetColumnIndex(0);
+    y0 = ImGui::GetCursorPosY();
+  }
+  // lines: how many lines of text the cell has
+  void At(int c, int lines = 1) {
+    ImGui::TableSetColumnIndex(c);
+    ImGui::SetCursorPosY(y0 + (rh - S(20) * lines) * 0.5f - S(6));
+  }
+  // the cell's second line, right under the first
+  static void Under(const char *s, ImU32 c) {
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() - S(7));
+    Text(s, c, g_fonts.body, kSmall);
+  }
+};
+
+void After(ImVec2 p, const char *first, const char *s, ImU32 c) {  // a note after a name drawn at p
+  ImVec2 ns = Measure(first, g_fonts.medium, kBody);
+  ImGui::PushFont(g_fonts.body, kSmall);
+  ImGui::GetWindowDrawList()->AddText(ImVec2(p.x + ns.x + S(10), p.y + S(2)), ImGui::GetColorU32(c), s);
+  ImGui::PopFont();
+}
+
+std::string DriverName(const Model &m) {
+  if (!Openhouse(m)) return "SteamVR";
+  std::string v = m.oh.version;
+  for (const Device &d : m.devices)
+    if (v.empty() && d.driver.rfind("openhouse ", 0) == 0) v = d.driver.substr(10);
+  return v.empty() ? "OpenHouse" : "OpenHouse " + v;
+}
+
+const Device *DeviceOf(const Model &m, const char *serial) {
+  for (const Device &d : m.devices)
+    if (Same(d.serial.c_str(), serial)) return &d;
+  return nullptr;
+}
+
+const QlhsStation *SyncStation(const Model &m, const char *serial) {
+  for (int i = 0; i < m.st.nst && i < 8; i++)
+    if (Same(m.st.st[i].serial, serial)) return &m.st.st[i];
+  return nullptr;
+}
+
+int UsedStations(const Model &m) {
+  int n = 0;
+  for (int i = 0; i < m.room.nst; i++) n += m.room.st[i].used != 0;
+  return n;
+}
+
+// the room openhouse builds, in a word and what it means for the alignment
+const char *RoomState(const Model &m, ImU32 *c) {
+  if (m.room.settled) { *c = col::good; return "Settled"; }
+  *c = col::warn;
+  return UsedStations(m) < 2 ? "Placing base stations" : !m.room.levelled ? "Finding its level" : "Settling";
+}
+
+void DriverCard(const Model &m) {
+  const bool oh = Openhouse(m);
+  CardTitle("Lighthouse driver", oh ? "Replaces SteamVR's" : "Built in");
+  Text(DriverName(m).c_str(), col::text, g_fonts.semibold, 21.f);
+  Gap(4);
+  KeyValue("Base station places from", !m.have_room ? "Not known" : m.room.source == LHS_ROOM_OPENHOUSE ? "OpenHouse's room" : "SteamVR");
+  if (m.have_room && m.room.source == LHS_ROOM_OPENHOUSE) {
+    ImU32 c;
+    const char *s = RoomState(m, &c);
+    KeyValue("Room", s, c);
+    KeyValue("Base stations moved", m.room.moves == 1 ? "Once this session" : m.room.moves ? F("%lld times this session", (long long)m.room.moves) : "Not this session");
+    if (m.oh.mixed >= 0) KeyValue("1.0 and 2.0 together", m.oh.mixed ? "On, experimental" : "Off");
+  } else {
+    KeyValue("Room", m.have_room && m.room.nst ? "Set by SteamVR" : "None yet");
+  }
+  KeyValue("LighthouseSync", m.stale ? "Not running" : StateName(m.st.state), !m.stale && m.st.state == QLHS_LOCKED ? col::good : col::text);
+}
+
+struct DongleRow {
+  std::string serial, kind, status, note, version;
+  ImU32 color = 0;
+  int paired = 0, linked = 0, slots = 0, weak = 0;
+  float rate = 0, loss = -1;  // loss: % over its connected devices, -1 not known
+  bool old = false, repeater = false;
+  std::vector<std::string> who;  // the devices on it
+};
+
+std::vector<DongleRow> Dongles(const Model &m) {
+  std::vector<DongleRow> all;
+  auto of = [&](const std::string &s) -> DongleRow & {
+    for (DongleRow &d : all)
+      if (Same(d.serial.c_str(), s.c_str())) return d;
+    all.emplace_back();
+    all.back().serial = s;
+    return all.back();
+  };
+  if (m.oh.connected) {
+    static const char *boards[] = {"Pro Micro", "Holyiot", "PCA10059", "Kuroshin"};
+    for (const auto &l : m.oh.links) {
+      DongleRow &d = of(l.dongle);
+      const bool doorman = l.slot >= 0;
+      d.kind = doorman ? "Doorman" : "Watchman";
+      d.slots += doorman;
+      d.paired += l.paired;
+      if (l.linked) {
+        if (l.loss >= 0) d.loss = (std::max(d.loss, 0.f) * d.linked + l.loss) / (d.linked + 1);
+        d.linked++;
+        d.weak += l.loss > 5;
+      }
+      d.rate += l.rate;
+      d.old |= l.firmware_old;
+      if (l.firmware) d.version = F("0x%04X", l.firmware);
+      if (!l.device.empty()) d.who.push_back(l.device);
+    }
+    for (const auto &e : m.oh.dongles) {
+      DongleRow &d = of(e.serial);
+      d.kind = std::string(e.board >= 0 && e.board < 4 ? boards[e.board] : "Doorman") + (e.repeater ? ", repeater" : ", Doorman");
+      d.repeater = e.repeater;
+      if (e.firmware) d.version = F("0x%04X", e.firmware);
+      if (!e.repeater) continue;
+      const bool lost = !e.following || e.state == 0;
+      d.status = lost ? "Looking for a dongle" : e.state == 3 ? "Weak signal" : e.state == 2 ? "Repeating" : "Standing by";
+      d.color = lost || e.state == 3 ? col::warn : col::good;
+      if (!lost && !e.main.empty()) d.note = "For " + e.main;
+    }
+  } else {
+    for (const Device &v : m.devices)
+      if (v.lighthouse && !v.dongle.empty()) {
+        DongleRow &d = of(v.dongle.substr(0, v.dongle.find('/')));
+        d.paired++;
+        d.linked++;
+        d.who.push_back(v.serial);
+      }
+  }
+  for (const UsbDongle &u : m.usb) {
+    DongleRow &d = of(u.serial);
+    if (d.kind.empty()) d.kind = u.doorman ? "Doorman" : "Watchman";
+    if (u.doorman && m.vr && !Openhouse(m)) d.status = "Needs OpenHouse", d.color = col::warn;
+  }
+  for (DongleRow &d : all) {
+    if (!d.status.empty()) continue;
+    if (d.weak) d.status = F("%d weak link%s", d.weak, d.weak == 1 ? "" : "s"), d.color = d.loss > 20 ? col::bad : col::warn;
+    else if (d.linked) d.status = "Working", d.color = col::good;
+    else d.status = d.paired && d.slots ? "Its devices are off" : d.slots ? "Nothing paired" : "Nothing connected", d.color = col::dim;
+  }
+  return all;
+}
+
+void UsingCard(const Model &m) {
+  CardTitle("In use now");
+  int moving = 0, tracked = 0, other = 0, low = 0;
+  const Device *worst = nullptr;
+  for (const Device &d : m.devices) {
+    if (d.kind == kDevHmd || d.kind == kDevStation) continue;
+    if (!d.lighthouse) { other++; continue; }
+    moving++;
+    tracked += d.tracking;
+    if (d.battery >= 0 && !d.charging && (!worst || d.battery < worst->battery)) worst = &d;
+    low += d.battery >= 0 && d.battery < 0.15f && !d.charging;
+  }
+  const auto dongles = Dongles(m);
+  int idle = 0;
+  for (const DongleRow &d : dongles) idle += !d.linked && !d.repeater;
+  const int used = UsedStations(m), all = m.room.nst;
+  std::string big = moving ? F("%d of %d tracking", tracked, moving) : "No devices on";
+  Text(big.c_str(), !moving ? col::faint : tracked == moving ? col::good : col::warn, g_fonts.semibold, 21.f);
+  Gap(4);
+  KeyValue("Base stations", m.have_room ? F("%d of %d used", used, all) : F("%d", m.st.nst), m.have_room && used < 2 ? col::warn : col::text);
+  KeyValue("Dongles", dongles.empty() ? "None" : idle ? F("%d, %d not in use", (int)dongles.size(), idle) : F("%d", (int)dongles.size()));
+  KeyValue("Lowest battery", worst ? F("%.0f%%, %s", worst->battery * 100, worst->serial.c_str()) : "Not known", low ? col::warn : col::text);
+  KeyValue("Tracked by the headset", other ? F("%d other devices", other) : "None");
+}
+
+const OpenhouseLinkInfo *LinkOf(const Model &m, const std::string &serial) {
+  const OpenhouseLinkInfo *r = nullptr;
+  for (const auto &l : m.oh.links)
+    if (Same(l.device.c_str(), serial.c_str()) && (!r || (l.linked && !r->linked))) r = &l;
+  return r;
+}
+
+// the last five minutes: tracked, lost, or not connected
+void TrackStrip(const TrackStats &t, float w) {
+  ImVec2 p = ImGui::GetCursorScreenPos();
+  const float h = S(12);
+  ImDrawList *dl = ImGui::GetWindowDrawList();
+  dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), ImGui::GetColorU32(col::raised), S(3));
+  const int n = (int)t.secs.size();
+  auto x = [&](int i) { return p.x + w * (kTrackKept - n + i) / kTrackKept; };
+  for (int pass = 1; pass <= 2; pass++)  // losses on top, wide enough to see
+    for (int i = 0; i < n;) {
+      int e = i + 1;
+      while (e < n && t.secs[e] == t.secs[i]) e++;
+      if (t.secs[i] == pass)
+        dl->AddRectFilled(ImVec2(x(i), p.y), ImVec2(pass == 2 ? std::min(std::max(x(e), x(i) + S(2)), p.x + w) : x(e), p.y + h),
+                          ImGui::GetColorU32(pass == 2 ? col::bad : Alpha(col::good, 0.75f)), S(pass == 2 ? 0.f : 3.f));
+      i = e;
+    }
+  ImGui::Dummy(ImVec2(w, h));
+}
+
+// a base station's kind: SteamVR and OpenHouse both name HTC's 1.0 ones "HTC V2-XD/XE"
+const char *Generation(const Device &d) { return d.model.empty() ? "" : d.model.rfind("HTC", 0) == 0 ? "1.0" : "2.0"; }
+
+void RoomStationsCard(const Model &m, float W) {
+  const bool oh = m.room.source == LHS_ROOM_OPENHOUSE;
+  CardBegin(W);
+  CardTitle("Base stations", m.room.nst ? F("%d of %d used for the alignment", UsedStations(m), m.room.nst).c_str() : nullptr);
+  if (!m.room.nst) {
+    Wrapped(oh ? "OpenHouse hasn't seen one yet. Turn on a tracker or controller where the base stations can see it."
+               : "None in SteamVR yet. They show up while a tracker or controller is on.",
+            col::dim, kBody);
+    CardEnd();
+    return;
+  }
+  const bool narrow = oh && InnerWidth() < S(880);  // the SteamVR page: one column more than it has room for
+  std::vector<Col> cols = {{"Base station", 0}, {"Type", 34}, {"Channel", 60}, {narrow ? "Seen" : "Seen by the cameras", narrow ? 72.f : 150.f}};
+  if (!narrow) cols.push_back({"Sightings", 86});
+  cols.push_back({"Distance", narrow ? 62.f : 80.f});
+  if (oh) cols.push_back({"Placed within", narrow ? 90.f : 110.f});
+  cols.push_back({"Used", narrow ? 126.f : 150.f});
+  {
+    Grid g("room", cols, 44);
+    for (int i = 0; g.open && i < m.room.nst; i++) {
+      const LhsRoomStation &r = m.room.st[i];
+      const QlhsStation *q = SyncStation(m, r.serial);
+      const Device *d = DeviceOf(m, r.serial);
+      int c = 0;
+      g.Row();
+      g.At(c++);
+      ImVec2 p = ImGui::GetCursorScreenPos();
+      Text(r.serial, r.used ? col::text : col::dim, g_fonts.medium, kBody);
+      if (q && q->anchor) After(p, r.serial, "Anchor", col::accent);
+      g.At(c++);
+      const char *gen = d ? Generation(*d) : "";
+      Text(*gen ? gen : "?", *gen ? col::text : col::faint);
+      g.At(c++);
+      Text(d && !d->channel.empty() ? d->channel.c_str() : "Unknown", d && !d->channel.empty() ? col::text : col::faint);
+      g.At(c++);
+      if (q) Text(Ago(q->last_seen).c_str(), q->last_seen >= 0 && q->last_seen < 15 ? col::text : col::dim);
+      else Text("Not yet", col::faint);
+      if (!narrow) {
+        g.At(c++);
+        if (q) Text(F("%d", q->support).c_str());
+      }
+      g.At(c++);
+      if (q && q->dist > 0) Text(F("%.1f m", q->dist).c_str());
+      if (oh) {
+        g.At(c++);
+        if (r.sigma >= 0) Text(r.sigma < 0.01 ? F("%.1f mm", r.sigma * 1000).c_str() : F("%.1f cm", r.sigma * 100).c_str(), r.used ? col::text : col::warn);
+        else Text("Not placed", col::faint);
+      }
+      g.At(c++);
+      if (r.used) Text(m.room.settled ? "Yes" : "When it settles", m.room.settled ? col::good : col::warn);
+      else Text(!r.visible ? "No, not seen yet" : "No, still placing it", col::dim);
+    }
+  }
+  CardEnd();
+}
+
+void MovingCard(const Model &m, float W) {
+  CardBegin(W);
+  std::vector<const Device *> list;
+  for (int k : {kDevController, kDevTracker, kDevOther})
+    for (const Device &d : m.devices)
+      if (d.kind == k && d.lighthouse) list.push_back(&d);
+  CardTitle("Trackers and controllers", list.empty() ? nullptr : "Bars show the last 5 minutes");
+  if (list.empty()) {
+    Wrapped(m.vr ? "None on. Lighthouse trackers and controllers show up here when you turn them on."
+                 : "They show up here once SteamVR has a headset.",
+            col::dim, kBody);
+    CardEnd();
+    return;
+  }
+  const bool oh = m.oh.connected;
+  const bool narrow = oh && InnerWidth() < S(880);
+  const float bar = narrow ? 126.f : 170.f;
+  std::vector<Col> cols = {{"Device", 0}, {"Tracking", narrow ? 88.f : 110.f}};
+  if (oh) cols.push_back({"Base stations", narrow ? 92.f : 110.f});
+  cols.push_back({"Battery", narrow ? 60.f : 92.f});
+  cols.push_back({oh ? "Signal and dongle" : "Dongle", narrow ? 128.f : 150.f});
+  cols.push_back({"Tracked", bar});
+  {
+    Grid g("moving", cols, 58);
+    for (size_t i = 0; g.open && i < list.size(); i++) {
+      const Device &d = *list[i];
+      const OpenhouseDevice *o = nullptr;
+      for (const auto &e : m.oh.devices)
+        if (Same(e.serial.c_str(), d.serial.c_str())) o = &e;
+      int c = 0;
+      g.Row();
+      g.At(c++, 2);
+      Text(d.role.empty() ? KindName(d.kind) : d.role.c_str(), col::text, g_fonts.medium, kBody);
+      Grid::Under(d.serial.c_str(), col::faint);
+      g.At(c++);
+      if (d.tracking) Text(o && o->state == "coasting" ? "Coasting" : "Tracking", o && o->state == "coasting" ? col::warn : col::good);
+      else Text(o && o->state == "acquiring" ? "Finding itself" : "Lost", o && o->state == "acquiring" ? col::warn : col::bad);
+      if (oh) {
+        g.At(c++, 2);
+        if (o) {
+          Text(F("Sees %d", o->bases_seen).c_str(), !o->bases_seen ? col::bad : o->bases_seen == 1 ? col::warn : col::text);
+          Grid::Under(F("%d sensors lit", o->sensors).c_str(), col::faint);
+        }
+      }
+      g.At(c++, d.charging ? 2 : 1);
+      if (d.battery >= 0) {
+        Text(F("%.0f%%", d.battery * 100).c_str(), d.battery < 0.15f && !d.charging ? col::warn : col::text);
+        if (d.charging) Grid::Under("Charging", col::faint);
+      } else {
+        Text("Unknown", col::faint);
+      }
+      if (oh) {
+        const OpenhouseLinkInfo *l = LinkOf(m, d.serial);
+        const int weak = !l ? 0 : l->rssi[0] && l->rssi[1] ? std::min(l->rssi[0], l->rssi[1]) : l->rssi[0] + l->rssi[1];
+        g.At(c++, l ? 2 : 1);
+        if (!l) {
+          Text(d.dongle.empty() ? "Unknown" : d.dongle.c_str(), d.dongle.empty() ? col::faint : col::dim);
+        } else {
+          if (l->slot < 0) {
+            Text("Watchman", col::dim);  // OpenHouse can't measure Valve's own
+          } else if (l->radio_incompatible) {
+            Text("Needs an update", col::bad);
+          } else {
+            std::string s = weak ? F("%d dBm", weak) : "";
+            if (l->loss >= 0) s += F(s.empty() ? "%.1f%% lost" : ", %.1f%% lost", l->loss);
+            Text(s.empty() ? "Unknown" : s.c_str(), s.empty() ? col::faint : weak < -80 || l->loss > 20 ? col::bad : weak < -70 || l->loss > 5 ? col::warn : col::text);
+          }
+          Grid::Under(l->dongle.c_str(), col::faint);
+        }
+      } else {
+        g.At(c++);
+        Text(d.dongle.empty() ? "Unknown" : d.dongle.c_str(), d.dongle.empty() ? col::faint : col::dim);
+      }
+      g.At(c++, 2);
+      auto t = m.tracks.find(d.serial);
+      if (t != m.tracks.end() && t->second.total > 1) {
+        const TrackStats &s = t->second;
+        const double pc = 100 * s.tracked / s.total;
+        const std::string lost = !s.drops ? "never lost" : s.drops == 1 ? "lost once" : F("lost %d times", s.drops);
+        Text(F("%s%%, %s", pc >= 99.95 ? "100" : F("%.1f", std::min(pc, 99.9)).c_str(), lost.c_str()).c_str(),
+             pc < 95 ? col::warn : col::dim, g_fonts.body, kSmall);
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() - S(3));
+        TrackStrip(s, S(bar));
+      }
+    }
+  }
+  CardEnd();
+}
+
+std::string NameOf(const Model &m, const std::string &serial) {
+  const Device *d = DeviceOf(m, serial.c_str());
+  return !d ? serial : d->role.empty() ? KindName(d->kind) : d->role;
+}
+
+void DonglesCard(const Model &m, float W) {
+  const auto all = Dongles(m);
+  if (all.empty() && !m.have_usb) return;
+  CardBegin(W);
+  CardTitle("Dongles", all.empty() ? nullptr : F("%d plugged in", (int)all.size()).c_str());
+  if (all.empty()) {
+    Wrapped("None plugged in.", col::dim, kBody);
+    CardEnd();
+    return;
+  }
+  const bool oh = m.oh.connected, narrow = InnerWidth() < S(880);
+  std::vector<Col> cols = {{"Dongle", 0}, {"Status", narrow ? 140.f : 170.f}};
+  if (oh) for (const Col &c : {Col{"Devices", 96}, Col{"Radio loss", 76}, Col{"Reports", 70}, Col{"Firmware", narrow ? 92.f : 110.f}}) cols.push_back(c);
+  else cols.push_back({"Used by", 220});
+  bool old = false;
+  {
+    Grid g("dongles", cols, 58);
+    for (size_t i = 0; g.open && i < all.size(); i++) {
+      const DongleRow &d = all[i];
+      old |= d.old;
+      int c = 0;
+      g.Row();
+      g.At(c++, d.kind.empty() ? 1 : 2);
+      Text(d.serial.c_str(), col::text, g_fonts.medium, kBody);
+      if (!d.kind.empty()) Grid::Under(d.kind.c_str(), col::faint);
+      g.At(c++, d.note.empty() ? 1 : 2);
+      Text(d.status.c_str(), d.color);
+      if (!d.note.empty()) Grid::Under(d.note.c_str(), col::faint);
+      if (!oh) {
+        g.At(c++);
+        std::string w;
+        for (const auto &e : d.who) w += (w.empty() ? "" : ", ") + NameOf(m, e);
+        Text(w.empty() ? "Nothing" : w.c_str(), w.empty() ? col::faint : col::text);
+        continue;
+      }
+      g.At(c++, d.slots && !d.repeater ? 2 : 1);
+      if (d.repeater) {
+        Text("None", col::faint);
+      } else {
+        Text(F("%d on", d.linked).c_str(), d.linked ? col::text : col::dim);
+        if (d.slots) Grid::Under(F("%d of %d paired", d.paired, d.slots).c_str(), col::faint);
+      }
+      g.At(c++);
+      if (d.loss >= 0) Text(F("%.1f%%", d.loss).c_str(), d.loss > 20 ? col::bad : d.loss > 5 ? col::warn : col::text);
+      g.At(c++);
+      if (d.rate >= 1) Text(F("%.0f/s", d.rate).c_str());
+      g.At(c++, d.old ? 2 : 1);
+      Text(d.version.empty() ? "Not reported" : d.version.c_str(), d.version.empty() ? col::faint : col::text);
+      if (d.old) Grid::Under("Update available", col::warn);
+    }
+  }
+  if (old) {
+    Gap(2);
+    Wrapped("OpenHouse has newer dongle firmware. Its own app installs it.", col::warn, kSmall + 0.5f);
+  }
+  CardEnd();
+}
+
+// what each device is and the firmware it runs
+void HardwareCard(const Model &m, float W) {
+  std::vector<const Device *> list;
+  // only what its driver reports: OpenHouse leaves out firmware and hardware, and then a base station has nothing to add
+  bool fw = false, hw = false;
+  for (const Device &d : m.devices) fw |= d.lighthouse && !d.firmware.empty(), hw |= d.lighthouse && !d.hardware.empty();
+  for (int k : {kDevController, kDevTracker, kDevOther, kDevStation})
+    for (const Device &d : m.devices)
+      if (d.kind == k && d.lighthouse && (k != kDevStation || fw || hw)) list.push_back(&d);
+  if (list.empty()) return;
+  const bool oh = Openhouse(m), narrow = InnerWidth() < S(880);
+  CardBegin(W);
+  CardTitle("Firmware and hardware", fw ? "Dates are when the firmware was built" : nullptr);
+  std::vector<Col> cols = {{"Device", 0}, {"Model", narrow ? 170.f : 200.f}};
+  if (fw) cols.push_back({"Firmware", 110});
+  cols.push_back({fw ? "Radio" : "Radio firmware", 110});
+  if (hw) cols.push_back({"Hardware", 90});
+  if (!narrow) cols.push_back({"On for", 80});
+  {
+    Grid g("hardware", cols, 58);
+    for (size_t i = 0; g.open && i < list.size(); i++) {
+      const Device &d = *list[i];
+      const bool station = d.kind == kDevStation;
+      const OpenhouseLinkInfo *l = station ? nullptr : LinkOf(m, d.serial);
+      auto value = [&](const std::string &s, bool update) {
+        Text(s.empty() ? "Not reported" : s.c_str(), s.empty() ? col::faint : col::text);
+        if (update) Grid::Under("Update available", col::warn);
+      };
+      int c = 0;
+      g.Row();
+      g.At(c++, 2);
+      Text(d.role.empty() ? KindName(d.kind) : d.role.c_str(), col::text, g_fonts.medium, kBody);
+      Grid::Under(d.serial.c_str(), col::faint);
+      g.At(c++, d.maker.empty() ? 1 : 2);
+      const std::string gen = station ? Generation(d) : "";
+      const std::string what = gen.empty() ? d.model : "Base station " + gen;
+      Text(what.empty() ? "Not reported" : what.c_str(), what.empty() ? col::faint : col::text);
+      if (!d.maker.empty()) Grid::Under(d.maker.c_str(), col::faint);
+      // OpenHouse flags the radio's firmware there, not the device's own
+      const bool update = d.update && !oh, radio_old = l && l->radio_old;
+      if (fw) {
+        g.At(c++, update ? 2 : 1);
+        value(d.firmware, update);
+      }
+      g.At(c++, radio_old ? 2 : 1);
+      if (station) Text("None", col::faint);
+      else value(l && l->radio ? F("0x%08X", l->radio) : d.radio, radio_old);
+      if (hw) {
+        g.At(c++);
+        value(d.hardware, false);
+      }
+      if (!narrow) {
+        g.At(c++);
+        auto s = m.tracks.find(d.serial);
+        if (s != m.tracks.end() && s->second.total > 1) Text(Dur(s->second.total).c_str());
+      }
+    }
+  }
+  if (oh && !fw) {
+    Gap(2);
+    Wrapped("OpenHouse doesn't pass on the devices' own firmware, only their radio's.", col::faint, kSmall + 0.5f);
+  }
+  CardEnd();
+}
+
+void PageDevices(Model &m, View &, Actions &) {
+  Row r = TitleBegin("Devices", 0);
+  TitleEnd(r);
+  const bool oh = Openhouse(m);
+  if (!m.have_status || m.stale) {
+    Notice("The driver isn't running, so there's nothing to show. Start SteamVR.", col::accent);
+    Gap(4);
+  } else if (!m.have_room) {
+    Notice("The driver running in SteamVR doesn't report this yet. Restart SteamVR after updating.", col::warn);
+    Gap(4);
+  } else if (oh && m.room.source != LHS_ROOM_OPENHOUSE) {
+    Notice("OpenHouse is running but isn't sharing its room, so base stations are read from SteamVR. Updating OpenHouse "
+           "may fix it.",
+           col::warn);
+    Gap(4);
+  } else if (oh && !m.room.settled) {
+    Notice(UsedStations(m) < 2 ? "OpenHouse is still placing your base stations. Move a tracker or controller around the room "
+                                 "until at least two are placed."
+           : !m.room.levelled ? "OpenHouse is still finding which way is level. Keep a tracker or controller moving; this can "
+                                "take two minutes in a new room."
+                               : "OpenHouse just placed or moved a base station. The alignment waits until they hold still.",
+           col::warn);
+    Gap(4);
+  }
+  int v1 = 0, v2 = 0;
+  for (const Device &d : m.devices)
+    if (d.kind == kDevStation && d.lighthouse) (!strcmp(Generation(d), "1.0") ? v1 : v2)++;
+  if (v1 && v2 && !m.stale && !oh) {
+    Notice("1.0 and 2.0 base stations are both on. SteamVR's own driver needs them all to be one kind. OpenHouse can use both.", col::warn);
+    Gap(4);
+  } else if (v1 && v2 && !m.stale && m.oh.mixed == 0) {
+    Notice("1.0 and 2.0 base stations are both on. For devices to use both kinds, turn on Mixed basestations in OpenHouse's settings.", col::warn);
+    Gap(4);
+  }
+  float W = ImGui::GetContentRegionAvail().x, gap = S(16), cw = IM_TRUNC((W - gap) / 2);
+  CardsBegin();
+  CardBegin(cw);
+  DriverCard(m);
+  CardEnd();
+  CardBegin(W - cw - gap);
+  UsingCard(m);
+  CardEnd();
+  CardsEnd();
+  if (m.have_room) RoomStationsCard(m, W);
+  MovingCard(m, W);
+  DonglesCard(m, W);
+  HardwareCard(m, W);
+  if (oh && !m.oh.connected)
+    Wrapped("OpenHouse isn't answering on this PC, so signal and base station details are missing.", col::faint, kSmall + 0.5f);
+}
+
 // ---------------------------------------------------------------- settings
 
 void PageSettings(Model &m, View &v, Actions &a) {
@@ -870,8 +1436,20 @@ void PageSettings(Model &m, View &v, Actions &a) {
 
 // ---------------------------------------------------------------- updates
 
-// release notes, as plain text: no markdown marks
-std::string Plain(const std::string &md, size_t max) {
+// release notes, as plain text: no markdown marks, only a link's text, and only the short version at their start
+// (lhs/release_notes.sh)
+std::string Plain(std::string md, size_t max) {
+  for (const std::string h : {"## What's new\n", "## TLDR\n"})  // the card says so
+    if (md.compare(0, h.size(), h) == 0) md.erase(0, h.size());
+  md.erase(0, md.find_first_not_of("\r\n"));
+  for (const char *end : {"\n## In detail", "\n## Install or update", "\nEverything before this version", "\n### About this release",
+                          "\n### Install or update"})
+    if (size_t at = md.find(end); at != std::string::npos && at > 0) md.resize(at);
+  for (size_t a = 0; (a = md.find('[', a)) != std::string::npos; a++) {
+    size_t m = md.find("](", a), z = m == std::string::npos ? m : md.find(')', m);
+    if (z == std::string::npos || md.find('\n', a) < z) continue;
+    md = md.substr(0, a) + md.substr(a + 1, m - a - 1) + md.substr(z + 1);
+  }
   std::string out, line;
   auto flush = [&] {
     size_t i = 0;
@@ -895,9 +1473,15 @@ std::string Plain(const std::string &md, size_t max) {
   return out;
 }
 
+// a tag to put in a link
+bool PlainTag(const std::string &t) {
+  return !t.empty() && std::all_of(t.begin(), t.end(), [](unsigned char c) { return isalnum(c) || c == '.' || c == '-' || c == '_'; });
+}
+
 // the headset's updater (lhs/install-frame.sh's timer), through its panel
 void HeadsetUpdates(const Model &m, View &v, Actions &a) {
   const PanelInfo &p = m.panel;
+  if (!p.repo.empty()) KeyValue("Update source", p.repo, SameRepo(p.repo, m.prefs.repo) ? col::text : col::warn);
   KeyValue("Automatic updates", p.auto_update ? "On, every 6 hours" : "Off");
   KeyValue("Last checked", p.checking ? "Checking now" : p.checked > 0 ? Ago((double)time(nullptr) - p.checked) : "Never");
   if (!p.result.empty() && !p.checking) Text(p.result.c_str(), col::faint, g_fonts.body, kSmall + 0.5f);
@@ -912,6 +1496,15 @@ void HeadsetUpdates(const Model &m, View &v, Actions &a) {
     if (Button("Check now##headset", kNormal, !p.checking)) a.HeadsetCheck();
   } else {
     Wrapped("Run the installer on the headset again to update it, or to turn automatic updates back on:", col::dim, kBody);
+    Gap(2);
+    CodeLine(F("curl -fsSL https://github.com/%s/releases/latest/download/install-frame.sh | bash", m.prefs.repo.c_str()), a);
+    return;
+  }
+  // set on the headset only: a PC on the network mustn't be able to point it at another repository
+  if (!p.repo.empty() && !SameRepo(p.repo, m.prefs.repo)) {
+    Gap(6);
+    Wrapped(F("The headset updates from %s and this PC from %s. To switch the headset too, open a terminal in its desktop mode "
+              "and run this:", p.repo.c_str(), m.prefs.repo.c_str()).c_str(), col::warn, kBody);
     Gap(2);
     CodeLine(F("curl -fsSL https://github.com/%s/releases/latest/download/install-frame.sh | bash", m.prefs.repo.c_str()), a);
   }
@@ -942,7 +1535,11 @@ void PageUpdates(Model &m, View &v, Actions &a) {
       case kUpdChecking: Text("Checking GitHub for a new version.", col::dim); break;
       case kUpdCurrent: Text("You have the latest version.", col::good); break;
       case kUpdAvailable:
-        Text(F("Version %s is available.", u.latest.c_str()).c_str(), col::text, g_fonts.medium, kBody);
+        Text((u.other ? F("Version %s from %s is available.", u.latest.c_str(), u.repo.c_str())
+                      : F("Version %s is available.", u.latest.c_str())).c_str(), col::text, g_fonts.medium, kBody);
+        if (u.other)
+          Wrapped(F("This version came from %s. Installing replaces it with theirs, whatever the version numbers say.", LHS_REPO).c_str(),
+                  col::dim, kSmall + 0.5f);
         Gap(2);
         if (Button("Download and install", kPrimary)) a.InstallUpdate();
         break;
@@ -964,7 +1561,12 @@ void PageUpdates(Model &m, View &v, Actions &a) {
     Divider();
     Text(F("What's new in %s", u.latest.c_str()).c_str(), col::text, g_fonts.medium, kBody);
     Gap(2);
-    Wrapped(Plain(u.notes, 1600).c_str(), col::dim, kBody);
+    Wrapped(Plain(u.notes, 6000).c_str(), col::dim, kBody);
+    if (PlainTag(u.latest)) {
+      Gap(6);
+      if (Button("Read the full release notes")) a.OpenUrl(F("https://github.com/%s/releases/tag/%s", m.prefs.repo.c_str(), u.latest.c_str()));
+      if (v.vr) Text("Opens in the browser on your PC's desktop.", col::faint, g_fonts.body, kSmall + 0.5f);
+    }
   }
   CardEnd();
 
@@ -975,7 +1577,8 @@ void PageUpdates(Model &m, View &v, Actions &a) {
   KeyValue("Headset", model ? model : "Not connected");
   if (m.panel.connected && !m.panel.installed.empty()) KeyValue("Installed", m.panel.installed);
   else KeyValue("Headset software", m.have_extra && m.ex.module_version[0] ? m.ex.module_version : "Unknown");
-  if (!u.latest.empty()) KeyValue("Latest", u.latest);
+  const bool elsewhere = m.panel.connected && !m.panel.repo.empty() && !SameRepo(m.panel.repo, m.prefs.repo);
+  if (!u.latest.empty() && !elsewhere) KeyValue("Latest", u.latest);  // the PC's source's, which isn't the headset's then
   bool quest = model && strstr(model, "Quest");
   bool frame = model && strstr(model, "Frame");
   if (m.panel.connected) {
@@ -1029,6 +1632,20 @@ void PageUpdates(Model &m, View &v, Actions &a) {
   SettingEnd();
   if (!v.repo_error.empty()) Text(v.repo_error.c_str(), col::bad, g_fonts.body, kSmall);
   SettingNote(m, "repo");
+  if (!SameRepo(m.prefs.repo, LHS_REPO)) {
+    Gap(4);
+    Wrapped(F("Updates from %s are programs that run on this PC. LighthouseSync can only check that a download arrived whole, "
+              "not that it's safe, so follow only people you trust.", m.prefs.repo.c_str()).c_str(),
+            col::warn, kSmall + 0.5f);
+    Gap(4);
+    if (Button(F("Back to %s", LHS_REPO).c_str())) {
+      m.prefs.repo = LHS_REPO;
+      v.repo.base.clear();
+      v.repo_error.clear();
+      a.PrefsChanged();
+      a.CheckUpdates();
+    }
+  }
   CardEnd();
 }
 
@@ -1153,11 +1770,28 @@ const LhsCamView *WatchedCam(const Model &m, int id) {
   return nullptr;
 }
 
+// SteamOS sending one camera's picture for two (Sync::Copies)
+bool CopiedCamera(const Model &m) {
+  for (int i = 0; m.have_extra && !m.stale && i < m.ex.ncam && i < LHS_MAX_CAM; i++) {
+    const LhsCam &c = m.ex.cam[i];
+    if (c.used < LHS_CAM_COPY || m.ex.updated - c.last > 5) continue;
+    const char *os = m.have_room && !strncmp(m.room.headset_fw, "SteamOS", 7) ? m.room.headset_fw : "SteamOS";
+    Notice(F("Cameras %d and %d on the headset are sending the same picture, so camera %d is left out. %s does this when color "
+             "cameras are plugged into the headset. To get camera %d back, unplug them and restart the headset. A newer SteamOS may fix it.",
+             c.used - LHS_CAM_COPY, c.id, c.id, os, c.id).c_str(),
+           col::warn);
+    return true;
+  }
+  return false;
+}
+
 void CameraCard(const Model &m, const LhsCam &c, float w) {
   CardBegin(w);
   CardTitle(F("Camera %d", c.id).c_str(), c.w > 0 ? F("%d x %d", c.w, c.h).c_str() : "Size not known yet");
-  const char *use = c.used == 1 ? "Used for the alignment" : c.used == 0 ? "Left out of the alignment" : "Use not known yet";
-  Text(use, c.used == 1 ? col::good : col::dim, g_fonts.body, kSmall + 0.5f);
+  const bool copy = c.used >= LHS_CAM_COPY;
+  const std::string use = copy ? F("Left out: it sends camera %d's picture", c.used - LHS_CAM_COPY)
+                          : c.used == 1 ? "Used for the alignment" : c.used == 0 ? "Left out of the alignment" : "Use not known yet";
+  Text(use.c_str(), copy ? col::warn : c.used == 1 ? col::good : col::dim, g_fonts.body, kSmall + 0.5f);
   Gap(4);
   float iw = InnerWidth();
   float aspect = c.w > 0 && c.h > 0 ? (float)c.h / c.w : 0.75f;
@@ -1406,6 +2040,7 @@ void PageCameras(Model &m, View &v, Actions &) {
     Notice("No camera data yet. It comes in while the headset is connected and tracking.", col::accent);
     return;
   }
+  if (CopiedCamera(m)) Gap(8);
   DotLegend(m.cams.have && m.cams.head.aligned);
   Gap(8);
   if (!m.cams.have) {
@@ -1447,7 +2082,7 @@ void PageCameras(Model &m, View &v, Actions &) {
     CardsEnd();
   }
   if (!unread.empty())
-    Wrapped(F("Not read: camera%s %s, aimed below where base stations hang.", nunread > 1 ? "s" : "", unread.c_str()).c_str(), col::faint, kSmall + 0.5f);
+    Wrapped(F("Not read: camera%s %s, which hardly ever see%s a base station.", nunread > 1 ? "s" : "", unread.c_str(), nunread > 1 ? "" : "s").c_str(), col::faint, kSmall + 0.5f);
 }
 
 void FunnelRow(const char *label, int64_t n, int64_t of, ImU32 tone) {
@@ -1487,6 +2122,7 @@ void PageDiagnostics(Model &m, View &v, Actions &a) {
   FunnelRow("Too large", x.spot_big, x.spot_seen, col::faint);
   FunnelRow("Not a base station", x.spot_other, x.spot_seen, col::faint);
   FunnelRow("Too dim", x.spot_dim, x.spot_seen, col::faint);
+  if (m.have_room && m.room.spot_unsettled) FunnelRow("OpenHouse's room was settling", m.room.spot_unsettled, x.spot_seen, col::faint);
   CardEnd();
   CardBegin(W - cw - gap);
   CardTitle("Link to the headset");
@@ -1586,6 +2222,41 @@ void PageLog(Model &m, View &v, Actions &a) {
 
 }  // namespace
 
+bool Openhouse(const Model &m) {
+  if (m.have_room && m.room.source == LHS_ROOM_OPENHOUSE) return true;
+  for (const Device &d : m.devices)
+    if (d.driver.rfind("openhouse", 0) == 0) return true;
+  return false;
+}
+
+std::string FirmwareText(uint64_t v, const std::string &text) {
+  if (!v && !text.empty() && isdigit((unsigned char)text[0])) v = strtoull(text.c_str(), nullptr, 10);
+  if (!v) return "";
+  if (v >= 1200000000ull && v < 4000000000ull) {
+    const time_t s = (time_t)v;
+    if (const tm *u = gmtime(&s)) return F("%04d-%02d-%02d", u->tm_year + 1900, u->tm_mon + 1, u->tm_mday);
+  }
+  return v < 1000000 ? F("%llu", (unsigned long long)v) : F("0x%llX", (unsigned long long)v);
+}
+
+std::string HardwareText(const std::string &s) {
+  const size_t p = s.find("rev ");
+  if (p == std::string::npos) return s.substr(0, 16);
+  return s.substr(p + 4, s.find(' ', p + 4) - (p + 4)).substr(0, 16);
+}
+
+std::string TrackerRole(const std::string &type) {
+  const std::string pre = "vive_tracker_";
+  if (type.rfind(pre, 0) != 0 || type.size() == pre.size()) return "Tracker";
+  std::string s = type.substr(pre.size());
+  if (s == "handed" || s == "undefined") return "Tracker";
+  std::replace(s.begin(), s.end(), '_', ' ');
+  s[0] = (char)toupper((unsigned char)s[0]);
+  return s + " tracker";
+}
+
+bool SameRepo(const std::string &a, const std::string &b) { return !_stricmp(a.c_str(), b.c_str()); }
+
 bool ValidRepo(const char *s) {
   int slash = 0;
   if (!*s || *s == '/') return false;
@@ -1619,6 +2290,7 @@ void Draw(Model &m, View &v, Actions &a) {
   ImGui::PopStyleVar();
   switch (v.page) {
     case kStations: PageStations(m, v, a); break;
+    case kDevices: PageDevices(m, v, a); break;
     case kTracking: PageTracking(m, v, a); break;
     case kSettings: PageSettings(m, v, a); break;
     case kUpdates: PageUpdates(m, v, a); break;

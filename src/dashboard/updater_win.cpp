@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "../driver/json.h"
+#include "ui.h"
 
 namespace fs = std::filesystem;
 
@@ -28,12 +29,14 @@ namespace lhs::upd {
 namespace {
 
 struct Release {
-  std::string tag, zip_url, zip_name, zip_sha, sums_url;
+  std::string repo, tag, zip_url, zip_name, zip_sha, sums_url;
 };
 
 std::mutex g_mu;
 UpdateInfo g_info;
 Release g_rel;
+std::string g_want;  // the repository to check: it can change while a check runs
+std::string g_done, g_done_repo;  // the release installed since this program started, and where it came from
 fs::path g_root, g_data;
 std::atomic<bool> g_busy{false};
 
@@ -188,7 +191,7 @@ bool DevBuild() {  // running from a git checkout: updates come from git there
 
 // ---------------------------------------------------------------- check
 
-void DoCheck(std::string repo) {
+void CheckOnce(const std::string &repo) {
   Set([](UpdateInfo &u) {
     u.state = kUpdChecking;
     u.error.clear();
@@ -204,6 +207,7 @@ void DoCheck(std::string repo) {
     if (!JParse(body, v) || v.t != JVal::Obj) throw Failed{"Couldn't read GitHub's answer"};
     auto str = [](const JVal *j) { return j && j->t == JVal::Str ? j->s : std::string(); };
     Release rel;
+    rel.repo = repo;
     rel.tag = str(v.get("tag_name"));
     if (rel.tag.empty()) throw Failed{"Couldn't read GitHub's answer"};
     if (const JVal *assets = v.get("assets"); assets && assets->t == JVal::Arr) {
@@ -223,7 +227,6 @@ void DoCheck(std::string repo) {
     std::string published = str(v.get("published_at")).substr(0, 10);
     std::string notes = str(v.get("body"));
     std::string installed = Installed();
-    bool newer = Compare(rel.tag, installed) > 0;
     char hm[16];
     time_t t = time(nullptr);
     tm lt;
@@ -231,12 +234,18 @@ void DoCheck(std::string repo) {
     strftime(hm, sizeof hm, "%H:%M", &lt);
     {
       std::lock_guard lk(g_mu);
+      const bool done = !g_done.empty();
+      // another fork's numbers say nothing about this build's: moving there is what the user asked for
+      const bool other = !ui::SameRepo(repo, done ? g_done_repo : LHS_REPO);
+      const bool newer = other || Compare(rel.tag, done ? g_done : installed) > 0;
       g_rel = rel;
       g_info.latest = rel.tag;
+      g_info.repo = repo;
+      g_info.other = other;
       g_info.published = published;
       g_info.notes = notes;
       g_info.checked = hm;
-      if (g_info.state != kUpdInstalled) g_info.state = newer ? kUpdAvailable : kUpdCurrent;
+      g_info.state = newer ? kUpdAvailable : done ? kUpdInstalled : kUpdCurrent;
       if (newer && rel.zip_url.empty()) {
         g_info.state = kUpdFailed;
         g_info.error = rel.tag + " has no SteamVR download for Windows";
@@ -253,7 +262,20 @@ void DoCheck(std::string repo) {
       u.error = "The check failed";
     });
   }
-  g_busy = false;
+}
+
+void DoCheck() {
+  for (std::string repo;;) {
+    {
+      std::lock_guard lk(g_mu);
+      if (repo == g_want) {
+        g_busy = false;
+        return;
+      }
+      repo = g_want;
+    }
+    CheckOnce(repo);
+  }
 }
 
 // ---------------------------------------------------------------- install
@@ -320,16 +342,18 @@ void Swap(const fs::path &src, const fs::path &dst) {
 
 void DoInstall() {
   Release rel;
+  std::string want_repo;
   {
     std::lock_guard lk(g_mu);
     rel = g_rel;
+    want_repo = g_want;
     g_info.state = kUpdDownloading;
     g_info.progress = 0;
     g_info.error.clear();
   }
   try {
     if (DevBuild()) throw Failed{"This is a build from a git checkout. Update it with git."};
-    if (rel.zip_url.empty()) throw Failed{"Check for updates first"};
+    if (rel.zip_url.empty() || rel.repo != want_repo) throw Failed{"Check for updates first"};
     std::string want = rel.zip_sha;
     if (want.empty() && !rel.sums_url.empty()) {  // "<hex>  <name>" lines
       std::istringstream sums(GetText(rel.sums_url, nullptr));
@@ -377,7 +401,9 @@ void DoInstall() {
     Swap(src, g_root);
     std::ofstream(g_data / "installed.json", std::ios::trunc) << "{\"version\":\"" << rel.tag << "\"}";
     fs::remove_all(dir, ec);
-    Set([](UpdateInfo &u) {
+    Set([&](UpdateInfo &u) {
+      g_done = rel.tag;
+      g_done_repo = rel.repo;
       u.state = kUpdInstalled;
       u.progress = 1;
     });
@@ -405,12 +431,20 @@ void Start(const std::wstring &driver_root, const std::wstring &data_dir) {
 }
 
 void Check(const std::string &repo) {
-  if (g_busy.exchange(true)) return;
+  {
+    std::lock_guard lk(g_mu);
+    const bool moved = g_want != repo;
+    g_want = repo;
+    if (g_busy.exchange(true)) {  // a check under way takes it up when it's done
+      if (moved && g_info.state != kUpdDownloading) g_info.state = kUpdChecking;
+      return;
+    }
+  }
   Set([](UpdateInfo &u) {  // now, so a Fill straight after doesn't see the last check's result
     u.state = kUpdChecking;
     u.error.clear();
   });
-  std::thread(DoCheck, repo).detach();
+  std::thread(DoCheck).detach();
 }
 
 void Install() {

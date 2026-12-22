@@ -1,4 +1,5 @@
 #include "panel_link.h"
+#include "ui.h"
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -153,6 +154,7 @@ void PanelLink::Handle(uint8_t type, const char *p, uint32_t n, double now) {
                     v = line.find('=') == std::string::npos ? "" : line.substr(line.find('=') + 1);
         if (k == "installed") info.installed = v;
         else if (k == "staged") info.staged = v;
+        else if (k == "repo") info.repo = ui::ValidRepo(v.c_str()) ? v : "";
         else if (k == "auto") info.auto_update = v == "1";
         else if (k == "checking") info.checking = v == "1";
         else if (k == "checked") info.checked = atof(v.c_str());

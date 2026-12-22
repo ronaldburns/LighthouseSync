@@ -123,6 +123,20 @@ constexpr double kHeightBin = 0.05, kHeightTol = 0.2, kHeightKeep = 120.0;  // m
 // across more, the floor may have been set anew while the poses stopped (the boundary redone), and the kept height is
 // forgotten
 constexpr double kBrkJumpGap = 0.2;  // s
+constexpr double kBrkFar = 0.05, kBrkTurn = 5.0;  // m, deg: what counts as a jump at rest
+// PoseHist::Shift: a step kJumpFar or kJumpTurn off what the kJumpPoses either side of it say, and kJumpNoise times what
+// they miss each other by, with no step over kJumpStep. (A Steam Frame recording of 26000 poses, walking and turning
+// fast: the most any step was off is 0.5 mm and 0.45 deg, the latter from a knock its neighbours show too)
+constexpr int kJumpPoses = 6;
+constexpr double kJumpFar = 0.005, kJumpTurn = 0.4, kJumpNoise = 8, kJumpStep = 0.03;  // m, deg, -, s
+// Solver::Follow: the sightings of the last 1 to kJumpLook s before a jump tell what it was (kJumpSee of them at least),
+// and those of the kTellFor s after it. One under kTellFar and kTellTurn is followed whatever it was. A headset that lost
+// its place still has its gyroscope: a turn over kTellGyro is its space's
+constexpr int kJumpLook = 3, kJumpSee = 3;  // s, -
+constexpr double kTellFar = 0.02, kTellTurn = 1.0, kTellGyro = 10.0, kTellFor = 60.0;  // m, deg, deg, s
+// SteamVR moved a base station this much: every lighthouse device jumped with it, so the frame follows at once rather
+// than at the next step
+constexpr double kPopFar = 0.002, kPopTurn = 0.05;  // m, deg
 
 double RotorPeriod(int channel);  // s, a 2.0 base station on channel 1..16, else 0
 constexpr double kUpward = 0.1;        // a camera whose axis climbs this much (of 1) looks up: the Frame's upper pair
@@ -217,9 +231,23 @@ class PoseHist {
   std::string brk_what() const { std::lock_guard<std::mutex> g(m_); return brk_what_; }
   // the last break's gap (s) and how far up the head jumped across it (m)
   void brk_jump(double &gap, double &dy) const { std::lock_guard<std::mutex> g(m_); gap = brk_gap_; dy = brk_dy_; }
-  void Clear() { std::lock_guard<std::mutex> g(m_); i_ = 0; pend_ = 0; }
+  void Clear() { std::lock_guard<std::mutex> g(m_); i_ = 0; pend_ = 0; last_.clear(); shifts_.clear(); }
+  // The headset's space moved between two poses while the head went on as it was: what was at p is at
+  // to + Ry(yaw) (p - from) from t on. Found from the kJumpPoses steps either side of the jump, on a steady stream only
+  struct Shift {
+    double t = 0, yaw = 0;
+    V3 from, to;
+    V3 Move(V3 p) const { return to + Ry(yaw) * (p - from); }
+    Shift Back() const { return {t, -yaw, to, from}; }
+  };
+  void FollowJumps(bool on) { std::lock_guard<std::mutex> g(m_); follow_ = on; }
+  std::vector<Shift> TakeShifts() { std::lock_guard<std::mutex> g(m_); std::vector<Shift> s; s.swap(shifts_); return s; }
 
  private:
+  std::deque<PoseS> last_;  // the newest poses, as they came
+  std::vector<Shift> shifts_;
+  bool follow_ = false;
+  void Watch(const PoseS &s);
   std::vector<PoseS> ring_;
   uint64_t i_ = 0;
   mutable std::mutex m_;
@@ -289,6 +317,31 @@ class Frame {
               double &miss) const;
 };
 
+// ---------------------------------------------------------------- lamps
+// A 2.0 base station's lasers cross a camera's short exposure only now and then: even close up it's lit in about a
+// quarter of the pictures. A light that's there in nearly every one is a lamp, a LED or their glint, whatever its size.
+// Each camera's spots are followed from picture to picture to tell. (A Steam Frame recording: 430 of 928 other lights'
+// spots left out, and none of the stations' 3066)
+class Lamps {
+ public:
+  static constexpr double kSpan = 0.7;   // s of a light's sightings looked at
+  static constexpr int kFrames = 18;     // ... over this many pictures at least
+  static constexpr double kShare = 0.9;  // lit in this share of them: a lamp
+  static constexpr double kGap = 0.35;   // s: a light gone longer is another one
+  static constexpr double kNear = 1.2;   // deg: the next picture's spot is the same light
+  // a picture's spots (rays in headset space) and a rising id for each. lamp: 1 for a lamp's; late: the ids of earlier
+  // spots that turn out to be one's
+  void Frame(int cam, double t, const std::vector<V3> &O, const std::vector<V3> &D, const std::vector<uint64_t> &id,
+             std::vector<char> &lamp, std::vector<uint64_t> &late);
+  void Clear() { cams_.clear(); }
+
+ private:
+  struct Hit { double t; long f; uint64_t id; };
+  struct Light { V3 O, D, turn; double t = 0; std::deque<Hit> hits; bool lamp = false; };
+  struct Cam { std::vector<Light> l; long f = 0; };
+  std::map<int, Cam> cams_;
+};
+
 // ---------------------------------------------------------------- solver
 struct StepStat {
   int n = 0;
@@ -327,10 +380,18 @@ class Solver {
   void Reset(const X4 &x);
   void Clear();  // forgets the sightings, the alignment and what hung on them; the stations stay (Sync::ForceRecalibrate)
   // g: the frame's time on the headset's clock (NaN until the frame grid is known)
-  void Add(double t, V3 o, V3 d, double g, int cam, bool bright, double sr);
+  void Add(double t, V3 o, V3 d, double g, int cam, bool bright, double sr, uint64_t id = 0);  // id: rising
+  void Drop(const std::vector<uint64_t> &ids);  // sightings that turn out to be a lamp's
+  // The headset's poses jumped. Its space moved: the alignment and everything seen before go with it, and nothing is
+  // learned anew. Or it had lost its place and found it again: the alignment is right as it is. The sightings just before
+  // tell which: they fit the alignment, or what it would have been before the jump. Those after it tell too
+  // (CheckFollowed), should these have been too few (kUnclear: the alignment stays) or wrong
+  enum Jump { kMoved, kLost, kUnclear };
+  Jump Follow(const PoseHist::Shift &s);
+  static X4 Moved(const X4 &x, const PoseHist::Shift &s);
   void Replace(double from, const std::vector<double> &T, const std::vector<V3> &O, const std::vector<V3> &D,
                const std::vector<double> &G, const std::vector<int> &C, const std::vector<char> &B,
-               const std::vector<float> &A);  // rays >= from
+               const std::vector<float> &A, const std::vector<uint64_t> &I);  // rays >= from
   void SetStation(const std::string &serial, V3 p, const M3 &R);
   void SetChannel(const std::string &serial, int channel);
   void SetFramePeriod(double p) { frame_p_ = p; }  // s between short frames
@@ -382,6 +443,14 @@ class Solver {
   std::vector<int> rc_;
   std::vector<char> rb_;
   std::vector<float> ra_;
+  std::vector<uint64_t> ri_;
+  std::vector<PoseHist::Shift> shifts_;  // the last kKeep s': sightings from before one come in after it too
+  X4 other_{};              // what the alignment would be had Follow decided the other way, held against it since
+  double other_t_ = -1e18;  // the last jump's time; -1e18: settled
+  std::vector<PoseHist::Shift> undo_;  // the jumps followed that other_ is without
+  void MoveOlder(const PoseHist::Shift &s);  // under m_
+  void ShiftHeights(double dy);
+  void CheckFollowed(double now, const std::vector<V3> &S, const std::vector<V3> &Z);
   std::map<std::string, std::pair<V3, M3>> S_;
   std::map<std::string, int> ch_;
   std::map<std::string, V3> fix_;
@@ -452,8 +521,9 @@ class Solver {
 class Timing {
  public:
   // grid time (PC s), device-frame ray, headset grid time, peak >= kBright, solid angle (sr)
-  struct Rec { double tg; V3 od, dd; double hg; int cam; bool bright; float sr; };
-  void Record(double tg, V3 od, V3 dd, double hg, int cam, bool bright, double sr);
+  struct Rec { double tg; V3 od, dd; double hg; int cam; bool bright; float sr; uint64_t id; };
+  void Record(double tg, V3 od, V3 dd, double hg, int cam, bool bright, double sr, uint64_t id = 0);
+  void Drop(const std::vector<uint64_t> &ids);  // a lamp's
   const std::deque<Rec> &recs() const { return rec_; }
   // the left and right turns' timings (NaN: none), their sightings, and the 90% spread of their mean (s)
   struct Split { double left, right; int nl = 0, nr = 0; double ci; };
@@ -495,13 +565,17 @@ class Sync {
   void OnBodyPose(int dev, double t, V3 raw);  // lighthouse controllers and trackers (raw lighthouse universe)
   void SetStationsRaw(const std::map<std::string, std::pair<V3, M3>> &raw);
   void SetChannels(const std::map<std::string, int> &ch);
+  // The stations come from openhouse's own room (openhouse_room.h) rather than the runtime's devices: while it settles,
+  // sightings are not used (they'd be measured against stations still moving); a new epoch (a station moved) drops
+  // the older sightings. Not ours: neither.
+  void SetRoomSource(bool ours, bool settled, uint64_t epoch) { room_ours_ = ours; room_settled_ = settled; room_epoch_ = epoch; }
   void SetStreamer(const std::string &system);
   // the headset this session talks to (its serial and model from its hello): state.json is kept per headset. Safe from
   // any thread; Tick takes it up
   void SetHeadset(const std::string &serial, const std::string &model);
   // 20 Hz; returns the transform for the lighthouse devices
   Transform Tick(double now);
-  bool WillStep(double now) const { return now - last_step_ >= 1.0; }
+  bool WillStep(double now) const { return now - last_step_ >= 1.0; }  // at the latest: a base station's move doesn't wait
   void ForceExpo(double e) { expo_ = e; }
   // commands
   // a reference frame to level by gravity (gravity.h): SteamVR's frame -> the reference frame before gravity's tilt
@@ -525,8 +599,14 @@ class Sync {
   };
   Status GetStatus(double now);
   // the cameras' bright spots so far, and what became of them
-  struct Spots { long frames = 0, seen = 0, used = 0, still = 0, fast = 0, big = 0, other = 0, dim = 0; };
+  struct Spots { long frames = 0, seen = 0, used = 0, still = 0, fast = 0, big = 0, other = 0, dim = 0, unsettled = 0; };
   Spots spots() { std::lock_guard<std::mutex> g(net_); return spots_; }
+  // the camera whose picture this one sends instead of its own, -1: none (Copies)
+  int CopyOf(int cam) {
+    std::lock_guard<std::mutex> g(net_);
+    auto c = copy_of_.find(cam);
+    return c == copy_of_.end() ? -1 : c->second;
+  }
   static std::string Describe(const Spots &from, const Spots &to);
   // LighthouseSync: for the dashboard's camera view (lhs_driver.cpp). A camera frame's spots and the head pose they were
   // seen from, as Use takes them: called from OnLine's thread under net_, so it mustn't call back into Sync. Set before
@@ -538,6 +618,7 @@ class Sync {
     const Optics *optics;
     double dot_size;  // Solver::dot_size
     std::vector<std::array<int, 4>> dots;  // x10 y10 npx peak
+    std::vector<char> lamp;                // 1: there in nearly every picture (Lamps)
   };
   std::function<void(const DotFrame &)> on_dots;
   // LighthouseSync: the base stations, and where the alignment puts them (headset space) and the way they face; P and Z
@@ -591,6 +672,10 @@ class Sync {
   std::map<std::string, double> seen_at_;
   std::atomic<long> nframes_{0};
   Spots spots_;  // under net_
+  std::atomic<bool> room_ours_{false}, room_settled_{true};
+  std::atomic<uint64_t> room_epoch_{0};
+  uint64_t room_epoch_seen_ = 0;  // Tick's
+  bool room_waiting_ = false;     // Tick's: logged that the room is settling
   std::map<int, std::vector<std::pair<double, double>>> prev_big_;  // under net_: each camera's last steady lights
   long img_moved_ = 0, img_still_ = 0;  // under net_: of those, while SteamVR's headset stands still
   // under net_: short frames waiting for their head pose (kPoseWait), in arrival order
@@ -598,6 +683,26 @@ class Sync {
   struct Shot { double pc, t, hg, grid_pc; int cam; bool have_lag; std::vector<Spot> bl; };
   std::deque<Shot> waiting_;
   void Use(const Shot &f);  // under net_
+  Lamps lamps_;             // under net_
+  uint64_t spot_id_ = 0;    // under net_
+  std::atomic<bool> rotors_{false};  // every base station is a 2.0 one, its channel known: Lamps tells
+  std::map<std::string, std::pair<V3, M3>> stepped_;  // Tick's: the stations as frame_ last took them
+  bool StationsMoved();
+  double followed_ = -1e18;  // the last jump measured (PoseHist::Shift)
+  void RecordBodies();
+  void RecordStations(double now, const std::map<std::string, std::pair<V3, M3>> &raw);
+  // Two cameras sending one picture. SteamOS does it to the Frame's upper pair since 20261106 once color cameras on its
+  // expansion port are plugged in, until it restarts without them: both then run through one receiver, which only
+  // camera 2 is wired to. The other's spots point where nothing is (its axis is 124 degrees off), so it's left out for
+  // as long as that lasts. Spots equal to a tenth of a pixel, in size and in brightness, in kCopies lit frames in a row
+  // are no coincidence
+  struct Newest { double hs = -1; std::vector<Spot> bl; };
+  std::map<int, Newest> newest_;                // under net_: each camera's newest short frame
+  std::map<std::pair<int, int>, int> alike_;    // under net_: lit frames in a row two cameras agreed (> 0) or not (< 0)
+  std::map<int, int> copy_of_;                  // under net_
+  static constexpr int kCopies = 6;
+  static constexpr double kSameTime = 0.004;    // s between two cameras' stamps of one exposure
+  bool Copies(int cam, double hs, const std::vector<Spot> &bl);  // under net_: this frame is another camera's
   double still_since_ = -1;
   bool frozen_said_ = false;
   double rate_t_ = 0, cam_fps_ = 0, spot_rate_ = 0, sight_rate_ = 0;

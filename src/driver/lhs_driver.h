@@ -5,6 +5,8 @@
 #include <functional>
 #include <string>
 
+#include "openhouse.h"
+
 class Sync;
 class HeadsetLink;
 
@@ -20,4 +22,6 @@ void OnCalibration(const std::string &json);
 // Provider::Worker, every pass: handles a setting change from the dashboard (reload re-reads the settings, as
 // ReadSettings at start) and publishes the extra status
 void Tick(double now, Sync &sync, const HeadsetLink &link, const std::function<void()> &reload);
+// OpenhouseRoom::on_state, every pass: whose base stations these are and what becomes of each (lhs_room.h)
+void OnRoom(double now, const OpenhouseRoom::State &s, Sync &sync);
 }  // namespace lhs

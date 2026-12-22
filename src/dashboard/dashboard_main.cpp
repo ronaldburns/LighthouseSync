@@ -4,7 +4,7 @@
 // The pages are ui.cpp's, drawn by Dear ImGui into pixels on the CPU (swr.cpp): one ImGui context for the window and one
 // for the SteamVR page, sharing the fonts. The Steam Frame's panel draws its own page; panel_link.h only hears its
 // updater.
-//   QuestLHSync.exe --preview <dir> [locked|acquiring|searching|stale|headset] [width height scale]   sample pages
+//   QuestLHSync.exe --preview <dir> [locked|acquiring|searching|stale|copied|headset|openhouse] [width height scale]   sample pages
 //   QuestLHSync.exe --icon <file.png> [size]                     the icon (lhs/make_icon.py makes lhs/icon.ico)
 //   QuestLHSync.exe --selftest <file.txt>     checks what it can without showing anything or touching SteamVR
 #include <windows.h>
@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -33,6 +34,8 @@
 #include "ble.h"
 #include "icon.h"
 #include "imgui.h"
+#include "openhouse_link.h"
+#include "usb_dongles.h"
 #include "panel_link.h"
 #include "preview.h"
 #include "swr.h"
@@ -213,7 +216,10 @@ void LoadPrefs(const std::wstring &path, Prefs &p) {
   flag("wake_stations", p.wake_stations);
   if (const JVal *e = v.get("ui_scale"); e && e->t == JVal::Num) p.ui_scale = std::clamp((float)e->n, 0.75f, 2.f);
   if (const JVal *e = v.get("on_quit"); e && e->t == JVal::Num) p.on_quit = std::clamp((int)e->n, 0, 2);
-  if (const JVal *e = v.get("repo"); e && e->t == JVal::Str && ui::ValidRepo(e->s.c_str())) p.repo = e->s;
+  // The source chosen in a build from the same repository. Installing another fork's build is a newer choice: it follows
+  // that fork. ("repo", which versions up to 1.28.2 saved whether anyone had changed it or not, isn't read for the same reason)
+  auto str = [&](const char *k) { const JVal *e = v.get(k); return e && e->t == JVal::Str ? e->s : std::string(); };
+  if (std::string s = str("update_source"); ui::ValidRepo(s.c_str()) && ui::SameRepo(str("update_source_from"), LHS_REPO)) p.repo = s;
   if (const JVal *e = v.get("known_stations"); e && e->t == JVal::Arr)
     for (const JVal &s : e->a)
       if (s.t == JVal::Str && !s.s.empty() && s.s.size() < 32) p.known_stations.push_back(s.s);
@@ -225,7 +231,8 @@ void SavePrefs(const std::wstring &path, const Prefs &p) {
   o += ui::F("  \"open_window\": %s,\n", p.open_window ? "true" : "false");
   o += ui::F("  \"developer\": %s,\n", p.developer ? "true" : "false");
   o += ui::F("  \"auto_check\": %s,\n", p.auto_check ? "true" : "false");
-  o += "  \"repo\": \"" + Esc(p.repo) + "\",\n";
+  if (!ui::SameRepo(p.repo, LHS_REPO))
+    o += "  \"update_source\": \"" + Esc(p.repo) + "\",\n  \"update_source_from\": \"" + Esc(LHS_REPO) + "\",\n";
   o += ui::F("  \"wake_stations\": %s,\n", p.wake_stations ? "true" : "false");
   o += ui::F("  \"on_quit\": %d,\n", p.on_quit);
   o += "  \"known_stations\": [";
@@ -396,6 +403,8 @@ struct App : Actions {
   Mapped<QlhsStatus> shm{QLHS_SHM_NAME};
   Mapped<LhsExtra> xshm{LHS_SHM_NAME};
   Mapped<LhsDots> dshm{LHS_DOTS_NAME};
+  Mapped<LhsRoom> rshm{LHS_ROOM_NAME};
+  double rlast_upd = -1, rchanged_at = 0;
   int64_t dots_read = -1;  // spots taken from dshm so far, -1: none yet
   double last_upd = -1, changed_at = 0, xlast_upd = -1, xchanged_at = 0;
   std::deque<std::pair<std::string, std::string>> requests;  // setting changes waiting for the driver
@@ -406,7 +415,12 @@ struct App : Actions {
   bool server_up = false, vr_up = false;
   double vr_retry = 0, devices_at = -1, server_at = -1;
   bool devices_refresh = true;
-  struct Cached { int cls = -1; std::string serial, model; } cache[vr::k_unMaxTrackedDeviceCount];
+  struct Cached {
+    int cls = -1;
+    double details_at = -1;
+    Device d;  // all but its pose
+  } cache[vr::k_unMaxTrackedDeviceCount];
+  double tracks_at = -1, tracks_sec = -1;
   VrPage page;
   std::string kb_key;  // the setting the SteamVR keyboard is open for
 
@@ -416,6 +430,8 @@ struct App : Actions {
   bool woke = false;
 
   PanelLink link;  // the Steam Frame's panel: its updater, for the Updates page
+  double usb_at = -1;  // when the dongles plugged in were read
+  OpenhouseLink oh;  // openhouse's own details, for the Devices page
 
   // ---- Actions
   void Command(int cmd) override {
@@ -544,6 +560,14 @@ struct App : Actions {
     m.have_extra = xhave && m.now - xchanged_at <= 3;
     if (!xhave) memset(&m.ex, 0, sizeof m.ex);
 
+    bool rhave = rshm.Read(m.room) && m.room.magic == LHS_ROOM_MAGIC && m.room.version == LHS_ROOM_VERSION &&
+                 m.room.nst >= 0 && m.room.nst <= LHS_ROOM_STATIONS;
+    if (m.room.updated != rlast_upd) rlast_upd = m.room.updated, rchanged_at = m.now;
+    m.have_room = rhave && m.now - rchanged_at <= 3;
+    if (!m.have_room) memset(&m.room, 0, sizeof m.room);
+    m.room.room[sizeof m.room.room - 1] = 0;
+    for (auto &s : m.room.st) s.serial[sizeof s.serial - 1] = 0;
+
     // setting changes, one at a time: the driver reads one request per tick
     LhsExtra *x = xshm.p;
     if (!req_key.empty()) {
@@ -669,6 +693,76 @@ struct App : Actions {
     KeyboardText(key, b);
   }
 
+  static Device Details(uint32_t i, int cls) {
+    auto *s = vr::VRSystem();
+    Device d;
+    d.serial = Prop(i, vr::Prop_SerialNumber_String);
+    d.model = Prop(i, vr::Prop_ModelNumber_String);
+    d.lighthouse = Prop(i, vr::Prop_TrackingSystemName_String) == "lighthouse";
+    if (d.lighthouse) {
+      d.driver = Prop(i, vr::Prop_DriverVersion_String);
+      auto num = [&](vr::ETrackedDeviceProperty p) {
+        vr::ETrackedPropertyError e = vr::TrackedProp_Success;
+        const uint64_t v = s->GetUint64TrackedDeviceProperty(i, p, &e);
+        return e ? 0 : v;
+      };
+      d.maker = Prop(i, vr::Prop_ManufacturerName_String);
+      d.firmware = ui::FirmwareText(num(vr::Prop_FirmwareVersion_Uint64), Prop(i, vr::Prop_TrackingFirmwareVersion_String));
+      d.radio = ui::FirmwareText(num(vr::Prop_RadioVersion_Uint64), "");
+      d.hardware = ui::HardwareText(Prop(i, vr::Prop_HardwareRevision_String));
+      vr::ETrackedPropertyError e = vr::TrackedProp_Success;
+      d.update = s->GetBoolTrackedDeviceProperty(i, vr::Prop_Firmware_UpdateAvailable_Bool, &e) && !e;
+    }
+    if (cls == vr::TrackedDeviceClass_TrackingReference) {
+      d.channel = Prop(i, vr::Prop_ModeLabel_String);
+      return d;
+    }
+    if (cls == vr::TrackedDeviceClass_Controller) {
+      const auto hand = s->GetControllerRoleForTrackedDeviceIndex(i);
+      d.role = hand == vr::TrackedControllerRole_LeftHand    ? "Left controller"
+               : hand == vr::TrackedControllerRole_RightHand ? "Right controller"
+                                                             : "Controller";
+    } else if (cls == vr::TrackedDeviceClass_GenericTracker) {
+      d.role = ui::TrackerRole(Prop(i, vr::Prop_ControllerType_String));  // the role chosen in SteamVR's tracker settings
+    }
+    d.dongle = Prop(i, vr::Prop_ConnectedWirelessDongle_String);
+    vr::ETrackedPropertyError e = vr::TrackedProp_Success;
+    if (s->GetBoolTrackedDeviceProperty(i, vr::Prop_DeviceProvidesBatteryStatus_Bool, &e) && !e) {
+      float b = s->GetFloatTrackedDeviceProperty(i, vr::Prop_DeviceBatteryPercentage_Float, &e);
+      if (!e && b >= 0) d.battery = std::min(b, 1.f);
+      d.charging = s->GetBoolTrackedDeviceProperty(i, vr::Prop_DeviceIsCharging_Bool, &e) && !e;
+    }
+    return d;
+  }
+
+  // how steadily each lighthouse device tracks
+  void Track() {
+    const double dt = tracks_at >= 0 ? std::min(m.now - tracks_at, 1.0) : 0;
+    tracks_at = m.now;
+    for (auto &kv : m.tracks) kv.second.here = false;
+    for (const Device &d : m.devices) {
+      if (!d.lighthouse || d.kind == kDevStation || d.serial.empty()) continue;
+      TrackStats &t = m.tracks[d.serial];
+      t.here = true;
+      t.total += dt;
+      if (d.tracking) t.tracked += dt;
+      if (t.ok && !d.tracking) t.drops++;
+      t.ok = d.tracking;
+      t.cur = std::max<uint8_t>(t.cur, d.tracking ? 1 : 2);
+    }
+    const double sec = std::floor(m.now);
+    if (sec == tracks_sec) return;
+    const int gap = tracks_sec < 0 ? 1 : (int)std::clamp(sec - tracks_sec, 1.0, (double)kTrackKept);
+    tracks_sec = sec;
+    for (auto &kv : m.tracks) {
+      TrackStats &t = kv.second;
+      if (!t.here) t.ok = false;  // switched off: not a drop
+      for (int i = 0; i < gap; i++) t.secs.push_back(t.cur);
+      while ((int)t.secs.size() > kTrackKept) t.secs.pop_front();
+      t.cur = 0;
+    }
+  }
+
   void ReadDevices() {
     vr::TrackedDevicePose_t poses[vr::k_unMaxTrackedDeviceCount];
     vr::VRSystem()->GetDeviceToAbsoluteTrackingPose(vr::TrackingUniverseStanding, 0, poses, vr::k_unMaxTrackedDeviceCount);
@@ -679,12 +773,12 @@ struct App : Actions {
         c.cls = -1;
         continue;
       }
-      if (c.cls < 0 || devices_refresh) {
+      if (c.cls < 0 || devices_refresh || m.now - c.details_at >= 2) {  // the battery and the channel change by themselves
         c.cls = vr::VRSystem()->GetTrackedDeviceClass(i);
-        c.serial = Prop(i, vr::Prop_SerialNumber_String);
-        c.model = Prop(i, vr::Prop_ModelNumber_String);
+        c.details_at = m.now;
+        c.d = Details(i, c.cls);
       }
-      Device d;
+      Device d = c.d;
       switch (c.cls) {
         case vr::TrackedDeviceClass_HMD: d.kind = kDevHmd; break;
         case vr::TrackedDeviceClass_TrackingReference: d.kind = kDevStation; break;
@@ -692,8 +786,6 @@ struct App : Actions {
         case vr::TrackedDeviceClass_GenericTracker: d.kind = kDevTracker; break;
         default: continue;
       }
-      d.serial = c.serial;
-      d.model = c.model;
       d.tracking = poses[i].bPoseIsValid && poses[i].eTrackingResult == vr::TrackingResult_Running_OK;
       const auto &mm = poses[i].mDeviceToAbsoluteTracking.m;
       for (int r = 0; r < 3; r++) {
@@ -703,6 +795,7 @@ struct App : Actions {
       m.devices.push_back(std::move(d));
     }
     devices_refresh = false;
+    Track();
     vr::HmdQuad_t q;
     m.have_play_area = vr::VRChaperone() && vr::VRChaperone()->GetPlayAreaRect(&q);
     if (m.have_play_area)
@@ -994,6 +1087,7 @@ struct App : Actions {
     upd::Start(DriverRoot(), data_dir);
     ble::Start();
     link.Start();
+    oh.Start();
     check_at = m.now + 8;
 
     while (!quit) {
@@ -1044,6 +1138,19 @@ struct App : Actions {
       link.Poll(m.now, host.substr(0, host.find(':')));
       m.panel = link.info;
 
+      auto on = [&](int page_no) {
+        return (desk_view.page == page_no && hwnd && IsWindowVisible(hwnd) && !IsIconic(hwnd)) ||
+               (vr_view.page == page_no && vr_up && vr::VROverlay()->IsOverlayVisible(page.main));
+      };
+      oh.Poll(m.now, server_up && ui::Openhouse(m) && on(ui::kDevices));
+      m.oh = oh.info;
+      if (!on(ui::kDevices)) {
+        usb_at = -1;
+      } else if (usb_at < 0 || m.now - usb_at >= 2) {
+        usb_at = m.now;
+        m.have_usb = ReadUsbDongles(m.usb);
+      }
+
       // draw what's visible: quickly after input (hover, presses), 30 times a second while the tracking view or the
       // cameras are on screen (they move), a few times a second otherwise
       bool desk_busy = m.now - desk_input < 0.6, vr_busy = m.now - vr_input < 0.6;
@@ -1069,6 +1176,7 @@ struct App : Actions {
     if (vr_gone && m.prefs.on_quit)
       ble::PowerAllAndWait(m.prefs.on_quit == 1 ? kCmdStandby : kCmdSleep, m.prefs.known_stations, 12);
     ble::Stop();
+    oh.Stop();
     link.Stop();
     if (hwnd) DestroyWindow(hwnd);
     ImGui::DestroyContext(desk_ctx);
@@ -1085,6 +1193,7 @@ std::string Arg(LPWSTR *argv, int argc, int i, const char *def) { return i < arg
 int SelfTest(App &app, HINSTANCE inst, const std::string &out) {
   using ui::F;
   std::string r;
+  bool failed = false;
   auto line = [&](const std::string &s) { r += s + "\n"; };
   Model &m = app.m;
   app.managed = true;
@@ -1109,6 +1218,8 @@ int SelfTest(App &app, HINSTANCE inst, const std::string &out) {
   line(F("driver: status %d, stale %d, state %d, SteamVR headset \"%s\", headset \"%s\" at \"%s\", %d base stations",
          m.have_status, m.stale, m.st.state, m.st.hmd, m.st.headset, m.st.headset_addr, m.st.nst));
   line(F("driver extra (LighthouseSync driver): %d, driver %s, module %s", m.have_extra, m.ex.driver_version, m.ex.module_version));
+  line(F("base stations' source: driver sends it %d, %s, %d stations, settled %d", m.have_room,
+         m.room.source == LHS_ROOM_OPENHOUSE ? "openhouse" : "SteamVR", m.room.nst, m.room.settled));
   line(F("camera view: driver sends it %d, %d cameras, %d stations, aligned %d, %zu spots in %.0f s", m.cams.have, m.cams.head.ncam,
          m.cams.head.nst, m.cams.head.aligned, m.cams.dots.size(), kDotsKept));
   app.log.Poll(m.log);
@@ -1138,6 +1249,34 @@ int SelfTest(App &app, HINSTANCE inst, const std::string &out) {
   }
   line("pages: every page drawn in both (window, SteamVR)");
 
+  {  // the update source: saved only when it's another repository, and followed only by builds from where it was chosen
+    const std::wstring f = Wide(out) + L".source.json";
+    auto load = [&](const std::string &json) {
+      std::ofstream(f, std::ios::binary | std::ios::trunc) << json;
+      Prefs p;
+      LoadPrefs(f, p);
+      return p.repo;
+    };
+    auto slurp = [&] { std::ifstream i(f, std::ios::binary); std::stringstream s; s << i.rdbuf(); return s.str(); };
+    const std::string own = LHS_REPO;
+    Prefs p;
+    SavePrefs(f, p);
+    const bool unsaved = slurp().find("update_source") == std::string::npos;
+    p.repo = "someone/LighthouseSync";
+    SavePrefs(f, p);
+    Prefs q;
+    LoadPrefs(f, q);
+    const bool kept = q.repo == p.repo;
+    const bool fork = load("{\"update_source\": \"someone/x\", \"update_source_from\": \"another/fork\"}") == own;
+    const bool old = load("{\"repo\": \"someone/x\"}") == own;
+    const bool bad = load("{\"update_source\": \"someone/x/../y\", \"update_source_from\": \"" + own + "\"}") == own;
+    DeleteFileW(f.c_str());
+    const bool ok = unsaved && kept && fork && old && bad;
+    if (!ok) failed = true;
+    line(F("update source: %s (default unsaved %d, choice kept %d, another build's ignored %d, old key ignored %d, malformed ignored %d)",
+           ok ? "ok" : "WRONG", unsaved, kept, fork, old, bad));
+  }
+
   upd::Start(DriverRoot(), app.data_dir);
   for (std::string repo : {m.prefs.repo, std::string("CreoleVR/QuestLHSync")}) {
     upd::Check(repo);
@@ -1163,7 +1302,7 @@ int SelfTest(App &app, HINSTANCE inst, const std::string &out) {
 
   std::ofstream(Wide(out), std::ios::binary | std::ios::trunc) << r;
   DestroyWindow(app.hwnd);
-  return 0;
+  return failed;
 }
 
 }  // namespace

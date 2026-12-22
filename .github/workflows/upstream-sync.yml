@@ -18,8 +18,9 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # The repo this fork follows and the branch its changes are merged into. A fork of this fork can point these at its own upstream
-  UPSTREAM_REPO: CreoleVR/QuestLHSync
+  # The repo this fork follows and the branch its changes are merged into. A fork of this fork can follow another one, like
+  # ronaldburns/LighthouseSync: set the repository variable UPSTREAM_REPO (Settings > Secrets and variables > Actions)
+  UPSTREAM_REPO: ${{ vars.UPSTREAM_REPO || 'CreoleVR/QuestLHSync' }}
   UPSTREAM_BRANCH: ${{ inputs.branch || 'master' }}
   BASE_BRANCH: master
   GH_REPO: ${{ github.repository }}
@@ -33,7 +34,7 @@ jobs:
       mergeable: ${{ steps.pr.outputs.mergeable }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.BASE_BRANCH }}
           fetch-depth: 0 # To tell which upstream commits are new
@@ -78,6 +79,8 @@ jobs:
             echo '````'
             git log --no-merges --format='%h %s' "HEAD..$SHA"
             echo '````'
+            echo
+            echo "Before merging, read the changes and check that the last commit is still \`${SHA::7}\`: this PR follows upstream's branch, so newer commits show up in it by themselves."
             echo
             echo "Merge with **Create a merge commit**. Squashing or rebasing would rewrite upstream's commits, and the next sync would conflict with them. Merging releases the changes to installed copies."
             echo

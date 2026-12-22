@@ -31,6 +31,7 @@
 #include "gravity.h"
 #include "lhs_driver.h"
 #include "net.h"
+#include "openhouse.h"
 #include "openvr_driver.h"
 #include "relations.h"
 #include "sync.h"
@@ -126,6 +127,7 @@ struct StationPose {
   double q[4];
 };
 static StationPose g_dev[vr::k_unMaxTrackedDeviceCount];
+static HANDLE g_wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);  // a base station moved: the worker needn't sleep on
 static std::atomic<long long> g_hooked{0}, g_moved{0};
 
 static vr::HmdQuaternion_t Mul(const vr::HmdQuaternion_t &a, const vr::HmdQuaternion_t &b) {
@@ -176,6 +178,10 @@ static bool Apply(uint32_t id, vr::DriverPose_t &p) {
     RawPose(p, pos, q);
     double qq = q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z;
     if (qq > 0.9 && qq < 1.1 && std::isfinite(pos[0] + pos[1] + pos[2])) {
+      const double qd = std::fabs(q.w * d.q[0] + q.x * d.q[1] + q.y * d.q[2] + q.z * d.q[3]);
+      if (d.seq.load(std::memory_order_relaxed) &&
+          (norm(V3{pos[0] - d.p[0], pos[1] - d.p[1], pos[2] - d.p[2]}) > kPopFar || 2 * std::acos(std::min(1.0, qd)) * kDeg > kPopTurn))
+        SetEvent(g_wake);
       d.seq.fetch_add(1, std::memory_order_acq_rel);
       memcpy(d.p, pos, sizeof pos);
       d.q[0] = q.w; d.q[1] = q.x; d.q[2] = q.y; d.q[3] = q.z;
@@ -329,6 +335,8 @@ class Provider : public vr::IServerTrackedDeviceProvider {
     g_gravity = std::make_unique<Gravity>(dir_, [](const std::string &s) { Log(s); });
     g_gravity->SetRecord([](double t, const std::string &s) { if (g_sync) g_sync->Rec(t, "%s", s.c_str()); });
     g_rel = std::make_unique<Relations>(dir_, [](const std::string &s) { Log(s); });
+    room_ = std::make_unique<OpenhouseRoom>(dir_ + "\\openhouse_room", [](const std::string &s) { Log(s); });
+    room_->on_state = [](double now, const OpenhouseRoom::State &s) { if (g_sync) lhs::OnRoom(now, s, *g_sync); };
     link_ = std::make_unique<HeadsetLink>(
         g_sync.get(), [](const std::string &s) { Log(s); },
         [](double t, const std::string &s) { if (g_sync) g_sync->Rec(t, "%s", s.c_str()); });
@@ -449,6 +457,9 @@ class Provider : public vr::IServerTrackedDeviceProvider {
     auto c = vr::VRProperties()->TrackedDeviceToPropertyContainer(i);
     if (c == vr::k_ulInvalidPropertyContainer) return;
     std::string label = GetStr(c, vr::Prop_ModeLabel_String);
+    // a 1.0 base station ("HTC V2-XD/XE") has no 2.0 channel, whatever its label says (openhouse labels its
+    // multi-station slots "1".."4")
+    if (GetStr(c, vr::Prop_ModelNumber_String).rfind("HTC", 0) == 0) label.clear();
     int ch = 0;
     if (!label.empty() && std::all_of(label.begin(), label.end(), [](char x) { return isdigit((unsigned char)x); }))
       ch = atoi(label.c_str());
@@ -475,6 +486,7 @@ class Provider : public vr::IServerTrackedDeviceProvider {
   HANDLE map_ = nullptr;
   unsigned tick_ = 0;
   std::string dir_;
+  std::unique_ptr<OpenhouseRoom> room_;  // openhouse's base stations, while it is SteamVR's lighthouse driver
   std::unique_ptr<HeadsetLink> link_;
   std::atomic<bool> run_{false};
   std::thread worker_;
@@ -593,6 +605,7 @@ class Provider : public vr::IServerTrackedDeviceProvider {
         break;
       }
     }
+    if (room_) room_->Update(*g_sync, raw, QpcNow());
     g_sync->SetStationsRaw(raw);
     g_sync->SetChannels(chans);
   }
@@ -727,7 +740,7 @@ class Provider : public vr::IServerTrackedDeviceProvider {
         overlay_started_ = true;
         LaunchOverlay();
       }
-      Sleep(50);
+      if (WaitForSingleObject(g_wake, 50) == WAIT_OBJECT_0) Sleep(2);  // SteamVR moves them one after the other
     }
   }
 };
