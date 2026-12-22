@@ -111,6 +111,7 @@ void Headset(const State &s) {
 void Updates(const State &s, Actions &a) {
   CardTitle("Updates");
   KeyValue("Installed", s.installed.empty() ? "Unknown" : s.installed);
+  if (!s.repo.empty()) KeyValue("Update source", s.repo);
   if (s.updater)
     KeyValue("Last checked", s.checking ? "Checking now" : s.checked > 0 ? Ago((double)time(nullptr) - s.checked) : "Not yet");
   if (!s.result.empty() && !s.checking) Text(s.result.c_str(), col::faint, g_fonts.body, kSmall + 0.5f);

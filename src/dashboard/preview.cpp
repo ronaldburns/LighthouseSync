@@ -256,6 +256,15 @@ Model Sample(const char *kind) {
     Put(m.room.headset_fw, sizeof m.room.headset_fw, "SteamOS 20261201.6121205");
     m.cams.head.ncam = 3;
     m.upd.state = kUpdCurrent;
+  } else if (!strcmp(kind, "othersource")) {  // following somebody's fork, on the PC only
+    m.prefs.repo = m.upd.repo = "someone/LighthouseSync";
+    m.upd.other = true;
+    m.upd.latest = "v1.2.0";
+    m.panel.connected = m.panel.auto_update = true;
+    m.panel.version = m.panel.installed = "v1.28.3";
+    m.panel.repo = LHS_REPO;
+    m.panel.checked = (double)time(nullptr) - 2 * 3600;
+    m.panel.result = "v1.28.3 is the latest release";
   } else if (!strcmp(kind, "olddriver")) {  // a driver from before the labelled spots and the Devices page
     m.cams = CameraDots();
     m.have_room = false;

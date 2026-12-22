@@ -216,7 +216,10 @@ void LoadPrefs(const std::wstring &path, Prefs &p) {
   flag("wake_stations", p.wake_stations);
   if (const JVal *e = v.get("ui_scale"); e && e->t == JVal::Num) p.ui_scale = std::clamp((float)e->n, 0.75f, 2.f);
   if (const JVal *e = v.get("on_quit"); e && e->t == JVal::Num) p.on_quit = std::clamp((int)e->n, 0, 2);
-  if (const JVal *e = v.get("repo"); e && e->t == JVal::Str && ui::ValidRepo(e->s.c_str())) p.repo = e->s;
+  // The source chosen in a build from the same repository. Installing another fork's build is a newer choice: it follows
+  // that fork. ("repo", which versions up to 1.28.2 saved whether anyone had changed it or not, isn't read for the same reason)
+  auto str = [&](const char *k) { const JVal *e = v.get(k); return e && e->t == JVal::Str ? e->s : std::string(); };
+  if (std::string s = str("update_source"); ui::ValidRepo(s.c_str()) && ui::SameRepo(str("update_source_from"), LHS_REPO)) p.repo = s;
   if (const JVal *e = v.get("known_stations"); e && e->t == JVal::Arr)
     for (const JVal &s : e->a)
       if (s.t == JVal::Str && !s.s.empty() && s.s.size() < 32) p.known_stations.push_back(s.s);
@@ -228,7 +231,8 @@ void SavePrefs(const std::wstring &path, const Prefs &p) {
   o += ui::F("  \"open_window\": %s,\n", p.open_window ? "true" : "false");
   o += ui::F("  \"developer\": %s,\n", p.developer ? "true" : "false");
   o += ui::F("  \"auto_check\": %s,\n", p.auto_check ? "true" : "false");
-  o += "  \"repo\": \"" + Esc(p.repo) + "\",\n";
+  if (!ui::SameRepo(p.repo, LHS_REPO))
+    o += "  \"update_source\": \"" + Esc(p.repo) + "\",\n  \"update_source_from\": \"" + Esc(LHS_REPO) + "\",\n";
   o += ui::F("  \"wake_stations\": %s,\n", p.wake_stations ? "true" : "false");
   o += ui::F("  \"on_quit\": %d,\n", p.on_quit);
   o += "  \"known_stations\": [";
@@ -1189,6 +1193,7 @@ std::string Arg(LPWSTR *argv, int argc, int i, const char *def) { return i < arg
 int SelfTest(App &app, HINSTANCE inst, const std::string &out) {
   using ui::F;
   std::string r;
+  bool failed = false;
   auto line = [&](const std::string &s) { r += s + "\n"; };
   Model &m = app.m;
   app.managed = true;
@@ -1244,6 +1249,34 @@ int SelfTest(App &app, HINSTANCE inst, const std::string &out) {
   }
   line("pages: every page drawn in both (window, SteamVR)");
 
+  {  // the update source: saved only when it's another repository, and followed only by builds from where it was chosen
+    const std::wstring f = Wide(out) + L".source.json";
+    auto load = [&](const std::string &json) {
+      std::ofstream(f, std::ios::binary | std::ios::trunc) << json;
+      Prefs p;
+      LoadPrefs(f, p);
+      return p.repo;
+    };
+    auto slurp = [&] { std::ifstream i(f, std::ios::binary); std::stringstream s; s << i.rdbuf(); return s.str(); };
+    const std::string own = LHS_REPO;
+    Prefs p;
+    SavePrefs(f, p);
+    const bool unsaved = slurp().find("update_source") == std::string::npos;
+    p.repo = "someone/LighthouseSync";
+    SavePrefs(f, p);
+    Prefs q;
+    LoadPrefs(f, q);
+    const bool kept = q.repo == p.repo;
+    const bool fork = load("{\"update_source\": \"someone/x\", \"update_source_from\": \"another/fork\"}") == own;
+    const bool old = load("{\"repo\": \"someone/x\"}") == own;
+    const bool bad = load("{\"update_source\": \"someone/x/../y\", \"update_source_from\": \"" + own + "\"}") == own;
+    DeleteFileW(f.c_str());
+    const bool ok = unsaved && kept && fork && old && bad;
+    if (!ok) failed = true;
+    line(F("update source: %s (default unsaved %d, choice kept %d, another build's ignored %d, old key ignored %d, malformed ignored %d)",
+           ok ? "ok" : "WRONG", unsaved, kept, fork, old, bad));
+  }
+
   upd::Start(DriverRoot(), app.data_dir);
   for (std::string repo : {m.prefs.repo, std::string("CreoleVR/QuestLHSync")}) {
     upd::Check(repo);
@@ -1269,7 +1302,7 @@ int SelfTest(App &app, HINSTANCE inst, const std::string &out) {
 
   std::ofstream(Wide(out), std::ios::binary | std::ios::trunc) << r;
   DestroyWindow(app.hwnd);
-  return 0;
+  return failed;
 }
 
 }  // namespace

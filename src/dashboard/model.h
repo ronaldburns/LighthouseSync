@@ -71,6 +71,8 @@ enum UpdateState { kUpdIdle, kUpdChecking, kUpdCurrent, kUpdAvailable, kUpdDownl
 struct UpdateInfo {
   int state = kUpdIdle;
   std::string latest;      // "v1.26.2"
+  std::string repo;        // the repository it's in, "owner/name"
+  bool other = false;      // that isn't the one this build came from: its latest is offered whatever its number
   std::string published;   // "2026-10-23"
   std::string notes;       // the release's text
   std::string error;
@@ -89,6 +91,7 @@ struct PanelInfo {
   bool checking = false;
   double checked = 0;        // when it last checked, Unix time, 0 never
   std::string result;        // what that check said
+  std::string repo;          // the repository it updates from, "" when its panel is too old to say
 };
 
 // the dashboard's own settings (dashboard.json next to the driver's data)
@@ -97,7 +100,7 @@ struct Prefs {
   bool open_window = true;   // show the desktop window when SteamVR starts
   bool developer = false;    // show the developer pages
   bool auto_check = true;    // look for updates at start and every 6 hours
-  std::string repo = LHS_REPO;
+  std::string repo = LHS_REPO;  // where updates come from. Saved only when it isn't this build's own
   bool wake_stations = false;  // wake base stations when SteamVR starts
   int on_quit = 0;             // when SteamVR quits: 0 leave them, 1 standby, 2 sleep
   std::vector<std::string> known_stations;  // base stations SteamVR has shown on this PC

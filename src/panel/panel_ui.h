@@ -24,7 +24,7 @@ struct State {
   std::string pc_app;            // its version, "" while none is connected
   bool pc_other = false;         // it has another link version
   // the updater (lhs/install-frame.sh)
-  std::string installed, staged;
+  std::string installed, staged, repo;  // repo: where its releases come from
   bool auto_update = false, updater = false, checking = false;
   double checked = 0;  // Unix time
   std::string result;

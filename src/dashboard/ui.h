@@ -27,6 +27,7 @@ void Draw(Model &m, View &v, Actions &a);
 
 // "owner/name", as GitHub allows them
 bool ValidRepo(const char *s);
+bool SameRepo(const std::string &a, const std::string &b);  // GitHub's names ignore case
 
 // openhouse is SteamVR's lighthouse driver now
 bool Openhouse(const Model &m);

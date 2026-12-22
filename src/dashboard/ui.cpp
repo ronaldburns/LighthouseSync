@@ -396,7 +396,8 @@ void PageOverview(Model &m, View &v, Actions &a) {
     Gap(4);
   }
   if (m.upd.state == kUpdAvailable) {
-    if (Notice(F("LighthouseSync %s is available.", m.upd.latest.c_str()).c_str(), col::accent, "See what's new"))
+    if (Notice((m.upd.other ? F("%s from %s is available.", m.upd.latest.c_str(), m.upd.repo.c_str())
+                            : F("LighthouseSync %s is available.", m.upd.latest.c_str())).c_str(), col::accent, "See what's new"))
       v.page = kUpdates;
     Gap(4);
   } else if (m.upd.state == kUpdInstalled) {
@@ -1463,6 +1464,7 @@ std::string Plain(const std::string &md, size_t max) {
 // the headset's updater (lhs/install-frame.sh's timer), through its panel
 void HeadsetUpdates(const Model &m, View &v, Actions &a) {
   const PanelInfo &p = m.panel;
+  if (!p.repo.empty()) KeyValue("Update source", p.repo, SameRepo(p.repo, m.prefs.repo) ? col::text : col::warn);
   KeyValue("Automatic updates", p.auto_update ? "On, every 6 hours" : "Off");
   KeyValue("Last checked", p.checking ? "Checking now" : p.checked > 0 ? Ago((double)time(nullptr) - p.checked) : "Never");
   if (!p.result.empty() && !p.checking) Text(p.result.c_str(), col::faint, g_fonts.body, kSmall + 0.5f);
@@ -1477,6 +1479,15 @@ void HeadsetUpdates(const Model &m, View &v, Actions &a) {
     if (Button("Check now##headset", kNormal, !p.checking)) a.HeadsetCheck();
   } else {
     Wrapped("Run the installer on the headset again to update it, or to turn automatic updates back on:", col::dim, kBody);
+    Gap(2);
+    CodeLine(F("curl -fsSL https://github.com/%s/releases/latest/download/install-frame.sh | bash", m.prefs.repo.c_str()), a);
+    return;
+  }
+  // set on the headset only: a PC on the network mustn't be able to point it at another repository
+  if (!p.repo.empty() && !SameRepo(p.repo, m.prefs.repo)) {
+    Gap(6);
+    Wrapped(F("The headset updates from %s and this PC from %s. To switch the headset too, open a terminal in its desktop mode "
+              "and run this:", p.repo.c_str(), m.prefs.repo.c_str()).c_str(), col::warn, kBody);
     Gap(2);
     CodeLine(F("curl -fsSL https://github.com/%s/releases/latest/download/install-frame.sh | bash", m.prefs.repo.c_str()), a);
   }
@@ -1507,7 +1518,11 @@ void PageUpdates(Model &m, View &v, Actions &a) {
       case kUpdChecking: Text("Checking GitHub for a new version.", col::dim); break;
       case kUpdCurrent: Text("You have the latest version.", col::good); break;
       case kUpdAvailable:
-        Text(F("Version %s is available.", u.latest.c_str()).c_str(), col::text, g_fonts.medium, kBody);
+        Text((u.other ? F("Version %s from %s is available.", u.latest.c_str(), u.repo.c_str())
+                      : F("Version %s is available.", u.latest.c_str())).c_str(), col::text, g_fonts.medium, kBody);
+        if (u.other)
+          Wrapped(F("This version came from %s. Installing replaces it with theirs, whatever the version numbers say.", LHS_REPO).c_str(),
+                  col::dim, kSmall + 0.5f);
         Gap(2);
         if (Button("Download and install", kPrimary)) a.InstallUpdate();
         break;
@@ -1540,7 +1555,8 @@ void PageUpdates(Model &m, View &v, Actions &a) {
   KeyValue("Headset", model ? model : "Not connected");
   if (m.panel.connected && !m.panel.installed.empty()) KeyValue("Installed", m.panel.installed);
   else KeyValue("Headset software", m.have_extra && m.ex.module_version[0] ? m.ex.module_version : "Unknown");
-  if (!u.latest.empty()) KeyValue("Latest", u.latest);
+  const bool elsewhere = m.panel.connected && !m.panel.repo.empty() && !SameRepo(m.panel.repo, m.prefs.repo);
+  if (!u.latest.empty() && !elsewhere) KeyValue("Latest", u.latest);  // the PC's source's, which isn't the headset's then
   bool quest = model && strstr(model, "Quest");
   bool frame = model && strstr(model, "Frame");
   if (m.panel.connected) {
@@ -1594,6 +1610,20 @@ void PageUpdates(Model &m, View &v, Actions &a) {
   SettingEnd();
   if (!v.repo_error.empty()) Text(v.repo_error.c_str(), col::bad, g_fonts.body, kSmall);
   SettingNote(m, "repo");
+  if (!SameRepo(m.prefs.repo, LHS_REPO)) {
+    Gap(4);
+    Wrapped(F("Updates from %s are programs that run on this PC. LighthouseSync can only check that a download arrived whole, "
+              "not that it's safe, so follow only people you trust.", m.prefs.repo.c_str()).c_str(),
+            col::warn, kSmall + 0.5f);
+    Gap(4);
+    if (Button(F("Back to %s", LHS_REPO).c_str())) {
+      m.prefs.repo = LHS_REPO;
+      v.repo.base.clear();
+      v.repo_error.clear();
+      a.PrefsChanged();
+      a.CheckUpdates();
+    }
+  }
   CardEnd();
 }
 
@@ -2218,6 +2248,8 @@ std::string TrackerRole(const std::string &type) {
   s[0] = (char)toupper((unsigned char)s[0]);
   return s + " tracker";
 }
+
+bool SameRepo(const std::string &a, const std::string &b) { return !_stricmp(a.c_str(), b.c_str()); }
 
 bool ValidRepo(const char *s) {
   int slash = 0;

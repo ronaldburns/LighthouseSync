@@ -409,7 +409,7 @@ struct Panel : panel_ui::Actions {
   void SendStatus() {
     std::string s = "installed=" + st.installed + "\nstaged=" + st.staged + "\nauto=" + (st.auto_update ? "1" : "0") +
                     "\nchecking=" + (st.checking ? "1" : "0") + "\nchecked=" + std::to_string((long long)st.checked) +
-                    "\nresult=" + st.result + "\n";
+                    "\nresult=" + st.result + "\nrepo=" + st.repo + "\n";
     if (hello && s != status_sent) {
       Put(panel::kStatus, s.data(), (uint32_t)s.size());
       status_sent = s;
@@ -455,6 +455,9 @@ struct Panel : panel_ui::Actions {
     st.installed = Line(lhs + "/version");
     st.staged = Line(lhs + "/staged/version");
     st.updater = Exists(units + "/lighthousesync-update.service");
+    st.repo.clear();
+    for (const std::string &l : Lines(units + "/lighthousesync-update.service", 20))  // install-frame.sh wrote it there
+      if (l.rfind("Environment=LHS_REPO=", 0) == 0) st.repo = l.substr(21);
     if (auto_pid <= 0) st.auto_update = Exists(units + "/timers.target.wants/lighthousesync-update.timer");
     std::vector<std::string> c = Lines(lhs + "/checked", 2);  // install-frame.sh --stage: when, and what came of it
     st.checked = c.size() > 0 ? atof(c[0].c_str()) : 0;
