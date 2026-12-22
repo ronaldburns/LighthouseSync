@@ -11,7 +11,7 @@ lhs/build_panel.py built (LHS_VERSION and LHS_REPO set for all of them, as the r
 
   python lhs/package.py <version> <owner/name>
 
-Each package carries LICENSE and the third-party notices, as upstream's release.py does. Refuses when a build is
+Each package carries LICENSE, the third-party notices and, in licenses/, the full text of every license they name. Refuses when a build is
 missing or older than its sources, so a release never ships stale binaries.
 """
 import hashlib
@@ -31,7 +31,12 @@ OUT = os.path.join(ROOT, "out")
 DEST = os.path.join(OUT, "lhs-release")
 PANEL = os.path.join(ROOT, "build", "panel", "lighthousesync-panel")
 NOTICES = (("LICENSE", "LICENSE"), ("THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES.md"),
-           (os.path.join("lhs", "THIRD_PARTY_NOTICES.md"), "THIRD_PARTY_NOTICES-LighthouseSync.md"))
+           (os.path.join("lhs", "THIRD_PARTY_NOTICES.md"), "THIRD_PARTY_NOTICES-LighthouseSync.md")) + tuple(
+    # the texts both notices point at
+    (os.path.join("third_party", *path.split("/")), "licenses/" + name) for path, name in (
+        ("openvr/LICENSE", "openvr.txt"), ("minhook/LICENSE.txt", "minhook.txt"), ("frida/COPYING", "frida.txt"),
+        ("imgui/LICENSE.txt", "imgui.txt"), ("imgui/PROGGY.txt", "proggy-fonts.txt"), ("fonts/OFL.txt", "fonts-OFL.txt"),
+        ("vulkan/LICENSE", "vulkan-headers.txt"), ("openhouse/LICENSE", "openhouse.txt")))
 
 
 def newest(*dirs):

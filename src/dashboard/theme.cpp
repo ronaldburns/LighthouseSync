@@ -42,10 +42,10 @@ void LoadFonts(ImFontAtlas *atlas) {
     snprintf(c.Name, sizeof c.Name, "%s", name);
     return atlas->AddFontFromMemoryTTF((void *)data, size, kBody, &c);
   };
-  g_fonts.body = add(kIBMPlexSansRegular, (int)sizeof kIBMPlexSansRegular, "IBM Plex Sans");
-  g_fonts.medium = add(kIBMPlexSansMedium, (int)sizeof kIBMPlexSansMedium, "IBM Plex Sans Medium");
-  g_fonts.semibold = add(kIBMPlexSansSemiBold, (int)sizeof kIBMPlexSansSemiBold, "IBM Plex Sans SemiBold");
-  g_fonts.mono = add(kIBMPlexMonoRegular, (int)sizeof kIBMPlexMonoRegular, "IBM Plex Mono");
+  g_fonts.body = add(kLHSSansRegular, (int)sizeof kLHSSansRegular, "LHS Sans");
+  g_fonts.medium = add(kLHSSansMedium, (int)sizeof kLHSSansMedium, "LHS Sans Medium");
+  g_fonts.semibold = add(kLHSSansSemiBold, (int)sizeof kLHSSansSemiBold, "LHS Sans SemiBold");
+  g_fonts.mono = add(kLHSMonoRegular, (int)sizeof kLHSMonoRegular, "LHS Mono");
 }
 
 void AtlasNewFrame(ImFontAtlas *atlas) {

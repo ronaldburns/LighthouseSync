@@ -15,7 +15,8 @@
 //
 // Plain C layout, so other projects can keep a copy of this header.
 //
-// A copy of openhouse include/lh/room_shm.h: keep the two the same.
+// A copy of openhouse include/lh/room_shm.h (https://github.com/YusufOzmen01/openhouse): keep the two the same.
+// Copyright (c) 2026 YusufOzmen01, MIT License: third_party/openhouse/LICENSE
 #pragma once
 #include <stdint.h>
 
