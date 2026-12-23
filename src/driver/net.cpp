@@ -72,6 +72,8 @@ std::string QuestFamily(const std::string &text) {
   if (has("quest3") || has("eureka") || has("panther")) return "Quest 3";
   if (has("steamframe") || has("deckard")) return "Steam Frame";
   if (has("pico4") || has("picoa8110") || has("a8110") || has("phoenix")) return "Pico 4";
+  // a bare "Quest" or "Oculus Quest", not "Oculus Quest 2"
+  if (has("monterey") || s == "quest" || s == "oculusquest") return "Quest 1";
   return "";
 }
 

@@ -40,6 +40,8 @@ struct st {
   int em[MAXC][3], nem[MAXC];                  // running mean (* 10) per k % 3, and the frames in it (frame())
   int e2[MAXC][2], n2[MAXC], hold2[MAXC];      // per k % 2: running mean, its frames, darker place + 1
   u64 settle[MAXC];                            // no place held until then (frame())
+  int hdr;                                     // Quest 1: a sensor header row precedes each image (set_hdr)
+  int pe1[MAXC], pe2[MAXC];                    // exposures from the last two header rows
 };
 // the place: trusted from PH_LOCK net votes, held to PH_MAX, PH_MISS off per vote elsewhere; lost after a PH_GAP (ns)
 #define PH_LOCK 10
@@ -68,6 +70,14 @@ void add_slot(u8 *p, int w, int h, int cam, int bpp) {
   int i = S.nslots++; S.slot[i] = p; S.sw[i] = w; S.sh[i] = h; S.cam[i] = cam; S.pend[i] = 0; S.sbpp[i] = bpp == 2 ? 2 : 1;
   if (!S.count[cam]) S.first[cam] = i;
   S.count[cam]++;
+}
+// Quest 1: a row of sensor data comes before each image
+void set_hdr(int on) { S.hdr = on; }
+// what a buffer holds, sampled; 0 if it's all zeros
+u32 region_hash(const u8 *p, u32 n) {
+  u32 step = n / 61, h = 2166136261u, any = 0;
+  for (u32 o = step / 2; o < n; o += step) { h ^= p[o]; h *= 16777619u; any |= p[o]; }
+  return any ? h : 0;
 }
 u32 n_drop(void) { return S.ndrop; }
 u64 scan_ns(void) { return S.scan_ns; }
@@ -318,6 +328,14 @@ static void frame(int i, u64 t) {
   // the odd place, else a held place, before the cycle test: found late, it names the wrong frame now and then
   int place = oddp >= 0 ? p == oddp : S.phn[c] >= PH_LOCK ? p == S.ph[c] : -1;
   int is_short = strict || (place >= 0 ? place : place2 >= 0 ? place2 : cyc >= 0 ? cyc : alt && S.nostrict[c] >= 60 && S.nalt[c] * 4 >= S.nostrict[c]);
+  // Quest 1: the tests above misjudge its long/short alternation, so use the exposure in the header row,
+  // against the larger of the previous two in case frames arrive out of order
+  if (S.hdr) {
+    const u8 *hd = S.slot[i] - w;
+    int e = (hd[6] << 8) | hd[7], before = S.pe1[c] > S.pe2[c] ? S.pe1[c] : S.pe2[c];
+    is_short = e * 8 < before;
+    S.pe2[c] = S.pe1[c]; S.pe1[c] = e;
+  }
   // the Pico 4's cameras alternate two exposures while its controllers are awake, one so short that most sweeps of a
   // base station miss it (seen in 0-2% of those frames, in 53-83% of the others), and take one exposure while they
   // sleep: the brighter frame of each pair is scanned, every other one where the two look alike (within 3%)
