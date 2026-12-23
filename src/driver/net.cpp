@@ -71,15 +71,20 @@ std::string QuestFamily(const std::string &text) {
   if (has("questpro") || has("seacliff")) return "Quest Pro";
   if (has("quest3") || has("eureka") || has("panther")) return "Quest 3";
   if (has("steamframe") || has("deckard")) return "Steam Frame";
-  if (has("pico4") || has("picoa8110") || has("a8110") || has("phoenix")) return "Pico 4";
+  if (has("quest2") || has("hollywood")) return "Quest 2";
+  // the Pico 4, 4 Pro and 4 Enterprise are all an A8110 ("Phoenix"), the 4 Ultra is an A9210
+  if (has("pico4") || has("a8110") || has("phoenix") || has("a9210")) return "Pico 4";
   // a bare "Quest" or "Oculus Quest", not "Oculus Quest 2"
   if (has("monterey") || s == "quest" || s == "oculusquest") return "Quest 1";
+  if (has("galaxyxr") || s == "xrvst2ue" || s == "xrvst2" || s == "smi610") return "Galaxy XR";
   return "";
 }
 
 // a headset of this model can be SteamVR's HMD (family "" or an unnamed model: can't tell, so yes)
 static bool Fits(const std::string &family, const std::string &model) {
   std::string f = QuestFamily(model);
+  // A generic Steam Link HMD needs an explicit Galaxy XR identification from the companion.
+  if (family == "Galaxy XR") return f == family;
   return family.empty() || f.empty() || f == family;
 }
 
