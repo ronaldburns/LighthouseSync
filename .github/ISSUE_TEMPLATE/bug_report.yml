@@ -17,7 +17,7 @@ body:
     attributes:
       label: LighthouseSync version
       description: At the top left of the dashboard.
-      placeholder: 1.28.4
+      placeholder: 1.28.5
     validations:
       required: true
   - type: dropdown
@@ -29,6 +29,11 @@ body:
         - Quest 3
         - Quest 3S
         - Quest Pro
+        - Quest 2
+        - Quest 1
+        - Pico 4, 4 Pro or 4 Enterprise
+        - Pico 4 Ultra
+        - Galaxy XR
         - Another one
     validations:
       required: true

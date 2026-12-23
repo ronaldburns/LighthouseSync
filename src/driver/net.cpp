@@ -71,12 +71,20 @@ std::string QuestFamily(const std::string &text) {
   if (has("questpro") || has("seacliff")) return "Quest Pro";
   if (has("quest3") || has("eureka") || has("panther")) return "Quest 3";
   if (has("steamframe") || has("deckard")) return "Steam Frame";
+  if (has("quest2") || has("hollywood")) return "Quest 2";
+  // the Pico 4, 4 Pro and 4 Enterprise are all an A8110 ("Phoenix"), the 4 Ultra is an A9210
+  if (has("pico4") || has("a8110") || has("phoenix") || has("a9210")) return "Pico 4";
+  // a bare "Quest" or "Oculus Quest": every other one has more in its name
+  if (has("monterey") || s == "quest" || s == "oculusquest") return "Quest 1";
+  if (has("galaxyxr") || s == "xrvst2ue" || s == "xrvst2" || s == "smi610") return "Galaxy XR";
   return "";
 }
 
 // a headset of this model can be SteamVR's HMD (family "" or an unnamed model: can't tell, so yes)
 static bool Fits(const std::string &family, const std::string &model) {
   std::string f = QuestFamily(model);
+  // A generic Steam Link HMD needs an explicit Galaxy XR identification from the companion.
+  if (family == "Galaxy XR") return f == family;
   return family.empty() || f.empty() || f == family;
 }
 
@@ -380,6 +388,7 @@ bool HeadsetLink::Session(const Found &f) {
   bool have_calib = false;
   uint32_t seq = 0;
   double next_ping = 0, last_rx = QpcNow(), start = QpcNow();
+  reset_reader_ = false;  // asked of the last connection's
   connected_at_ = start;
   state_ = kConnected;
   log_((f.model.empty() ? std::string("headset") : f.model) + " at " + f.ip + ": connected");
@@ -414,6 +423,7 @@ bool HeadsetLink::Session(const Found &f) {
       snprintf(p, sizeof p, "P %u %lld\n", ++seq, (long long)(QpcNow() * 1e9));
       if (!SendAll(s, p)) break;
     }
+    if (reset_reader_.exchange(false) && !SendAll(s, "R\n")) break;
     if (now - last_rx > 10) { log_("headset: nothing received for 10 s, reconnecting"); break; }
     fd_set rf;
     FD_ZERO(&rf);

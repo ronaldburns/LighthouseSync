@@ -147,6 +147,14 @@ constexpr double kPopFar = 0.002, kPopTurn = 0.05;  // m, deg
 double RotorPeriod(int channel);  // s, a 2.0 base station on channel 1..16, else 0
 constexpr double kUpward = 0.1;        // a camera whose axis climbs this much (of 1) looks up: the Frame's upper pair
 
+// The Pico 4's calibration gives the cameras against its IMU, not against the head SteamVR's poses are of, and the
+// headset doesn't store that transform: it's built from the cameras' layout (the two pairs mirror each other across
+// the IMU's y: the left-right axis; they face its -z: forward; the pair looking out sits above the pair looking down:
+// +x is up) with the head between the eyes, eye_depth behind the cameras and level with their middle. Settings
+// (driver_questlhsync): picoPitch (deg, head tilted up against that), picoEyeDepth (m), picoFlip (x is down after all)
+struct PicoHead { double pitch_deg = 0.0, eye_depth = 0.06; bool flip = false; };
+extern PicoHead g_pico_head;
+
 // ---------------------------------------------------------------- optics
 struct CamCal {
   bool valid = false;
@@ -155,6 +163,11 @@ struct CamCal {
   double ir = 1.0;  // near-IR laser image scale about the centre: kIR for the Quest side cameras
   M3 R;  // device <- camera
   V3 t;
+  // kFisheye: Meta's Fisheye62 / the Frame's KB4 (k: radial terms of the angle, p: tangential). kOmni: the Pico's
+  // unified (Mei) model, xi, with radtan distortion (k[0], k[1] radial, p tangential) on the sphere's projection
+  enum Model { kFisheye, kOmni };
+  Model model = kFisheye;
+  double xi = 0;
   double f = 0, fy = 0, cx = 0, cy = 0, k[6] = {}, p[2] = {};
   void Dist(double a, double b, double &u, double &v) const;
   bool Unproject(double px, double py, V3 &d) const;  // unit ray, camera frame
@@ -173,7 +186,7 @@ class Optics {
   bool Used(int cam) const { return cam >= 0 && cam < kMaxCam && cams_[cam].valid && cams_[cam].use; }  // sightings count
   std::string Unused() const;  // "0, 1": the calibrated cameras left out, "" for none
   const std::string &device() const { return device_; }       // "Seacliff" (Quest Pro), "Eureka" (Quest 3), ...
-  enum Headset { kQuest, kFrame, kGalaxyXR };
+  enum Headset { kQuest, kFrame, kGalaxyXR, kPico, kPicoUltra };
   Headset headset() const { return headset_; }     // whose calibration it is
   bool exact_time() const { return exact_time_; }  // frame times are the frames' own, no poll lag to take off
 
@@ -183,6 +196,8 @@ class Optics {
   Headset headset_ = kQuest;
   bool exact_time_ = false;
   bool LoadFrame(const JVal &root, std::string *err);
+  bool LoadPico(const JVal &root, std::string *err);
+  void FromPicoUltra(CamCal *cams) const;
 };
 
 // ---------------------------------------------------------------- timing helpers
@@ -196,6 +211,7 @@ class FrameGrid {
   explicit FrameGrid(bool quest = true) : quest_(quest) {}
   bool Lag(int cam, double t, double &lag);  // t: a short frame's detection time (headset s), call for all
   double period(int cam) const;              // s, 0 while unknown
+  bool Steady(int cam) const;                // its frames of the last WIN fold cleanly at the period
 
  private:
   struct Cam { std::deque<double> h, longer; double p = 0, next = 0; bool learn = false; };
@@ -406,6 +422,8 @@ class Solver {
   void SetInImage(std::function<bool(int cam, V3 d)> f) { in_image_ = std::move(f); }
   void PoseBreak(double t, double dy = 0);  // dy: how far up the headset space moved (m), NAN if unknown
   StepStat Step(double now);
+  // per station in view of enough short frames since t0: the share of them that saw it. Empty without an alignment
+  std::map<std::string, double> SeenShares(double t0);
   bool has_x() const { return has_x_; }
   void SetDimDots(bool on) { dim_dots_ = on; }  // see dim_dots_
   bool starved() const { return starved_; }
@@ -556,6 +574,22 @@ struct SyncConfig {
   bool learn_grid = false;     // tools: learn the frame period even on a Quest Pro
 };
 
+// Is the headset's camera reader (lhsight) well? Fed with every camera frame, it knows two faults without an alignment:
+// a camera gone silent while others go on, and one whose short frames keep no rhythm (its sightings then count for
+// neither the timing nor the channel check). What the stations do is Solver::SeenShares'
+class ReaderWatch {
+ public:
+  static constexpr double WIN = 15.0, SETTLE = 60.0;  // s: the frames looked at; after a start, before judging
+  void Start() { c_.clear(); start_ = -1; }           // a new connection, or a reader started afresh
+  void Frame(int cam, double now, bool is_short);
+  std::string Fault(double now, const std::function<bool(int)> &rhythm) const;  // "": none
+
+ private:
+  struct Cam { std::deque<double> shorts; double first = 0, last = 0; };
+  std::map<int, Cam> c_;
+  double start_ = -1;  // the first frame since
+};
+
 struct Transform { bool active = false; Quat q; V3 t; };  // raw lighthouse -> Quest
 
 class Sync {
@@ -639,6 +673,9 @@ class Sync {
   void SetRecord(FILE *f);
   void Rec(double t, const char *fmt, ...);
   bool recording() const { return recording_; }
+  // asks the headset to start its camera reader afresh (the link sends it); set before the link starts
+  void SetReaderReset(std::function<void()> f) { reader_reset_ = std::move(f); }
+  void SetAutoReset(bool on) { auto_reset_ = on; }
   const PoseHist &poses() const { return poses_; }
 
  private:
@@ -710,6 +747,14 @@ class Sync {
   static constexpr int kCopies = 6;
   static constexpr double kSameTime = 0.004;    // s between two cameras' stamps of one exposure
   bool Copies(int cam, double hs, const std::vector<Spot> &bl);  // under net_: this frame is another camera's
+  ReaderWatch watch_;  // under net_
+  std::function<void()> reader_reset_;
+  std::atomic<bool> auto_reset_{true};
+  double last_watch_ = 0, reset_t_ = -1e18;   // the reader was last looked at, and asked to start afresh
+  std::deque<double> resets_t_;               // the last resets (kResetMax per kResetWin)
+  std::string fault_;                         // the reader's fault that holds, since when
+  double fault_since_ = 0, share_said_ = 0;   // ... and when the stations' seen shares were last logged
+  void WatchReader(double now);
   double still_since_ = -1;
   bool frozen_said_ = false;
   double rate_t_ = 0, cam_fps_ = 0, spot_rate_ = 0, sight_rate_ = 0;

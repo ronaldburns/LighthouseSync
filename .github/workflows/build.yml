@@ -44,6 +44,18 @@ jobs:
         shell: cmd
         run: build.bat
 
+      # tests/README.md says what they cover
+      - name: Run the tests
+        run: python tests/run.py
+
+      - name: Upload what the tests printed
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-logs
+          path: build/tests/logs/
+          if-no-files-found: ignore
+
       - name: Sign the driver and dashboard
         if: inputs.version != '' && env.SIGNING_ENDPOINT != ''
         uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
@@ -99,6 +111,10 @@ jobs:
           7z x -bso0 -bsp0 zig.zip
           echo "ZIG=$(cygpath -w "$PWD/$ZIG_NAME/zig.exe")" >> "$GITHUB_ENV"
 
+      # Its lhsyncd is built with Zig, so after that
+      - name: Build the Pico module
+        run: python pico/build_module.py
+
       - name: Build the Steam Frame package
         run: python frame/build.py
 
@@ -126,6 +142,7 @@ jobs:
           path: |
             driver/questlhsync/
             out/QuestLHSync-quest-module-*.zip
+            out/QuestLHSync-pico-module-*.zip
             out/QuestLHSync-frame-*.tar.gz
             build/panel/lighthousesync-panel
           if-no-files-found: error

@@ -57,7 +57,7 @@ Source: https://github.com/YusufOzmen01/openhouse
 
 ## Frida 17.10.0
 
-The Quest module ships `frida-inject` unmodified (see `THIRD_PARTY_NOTICES.md`). The complete text of its license, the
+The Quest and Pico modules ship `frida-inject` unmodified (see `THIRD_PARTY_NOTICES.md`). The complete text of its license, the
 wxWindows Library Licence 3.1, is in `third_party/frida/COPYING`.
 
 Source of this version: https://github.com/frida/frida/tree/17.10.0
@@ -68,3 +68,8 @@ No code from libsurvive is in LighthouseSync. How a receiver's reports are laid 
 learned from its `driver_vive.c`. Thanks to Charles Lohr, J. David Berger, Michael W. Turvey and its other authors.
 
 Source: https://github.com/cntools/libsurvive
+
+## musl
+
+The Pico module's `lhsyncd` is linked with [musl](https://musl.libc.org), as it comes with Zig. It's under the MIT license.
+The complete text, with everyone who holds a copyright, is in `third_party/musl/COPYRIGHT`.

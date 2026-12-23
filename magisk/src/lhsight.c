@@ -19,7 +19,12 @@ extern int snprintf(char *, unsigned long, const char *, ...);
 #define EARLY_US 3000                          // wake this long before the predicted frame
 #define HIST 32                                // frame times kept per camera
 struct st {
-  u8 *slot[MAXS]; int sw[MAXS], sh[MAXS], cam[MAXS], pend[MAXS]; u32 shash[MAXS]; int nslots;
+  u8 *slot[MAXS]; int sw[MAXS], sh[MAXS], cam[MAXS], pend[MAXS], sbpp[MAXS]; u32 shash[MAXS]; int nslots;
+  int pairs;                                   // 1: the Pico 4's rings (see complete()), the brighter of each pair scanned
+  // pairs: when a buffer began to change, what its last rows held when it last counted; per camera: the buffer that
+  // counted last (+ 1), and whether its frame was scanned
+  u64 t0[MAXS]; u32 thash[MAXS]; int lastslot[MAXC], lshort[MAXC];
+  int first[MAXC], count[MAXC], bpp;           // per camera: its ring's first slot and length; the scanned frame's bpp
   u32 k[MAXC]; int m1[MAXC], m2[MAXC];         // per camera: frame counter, previous two means
   int nostrict[MAXC], nalt[MAXC];              // frames since the last strict short one, alternating ones since
   int thr;                                     // the dim pass's floor
@@ -33,6 +38,10 @@ struct st {
   int cyes[MAXC], cno[MAXC];                   // clearly darker frames the cycle took for short ones, and didn't
   int ph[MAXC], phn[MAXC];                     // the short frame's k % 3, and its net votes (frame())
   int em[MAXC][3], nem[MAXC];                  // running mean (* 10) per k % 3, and the frames in it (frame())
+  int e2[MAXC][2], n2[MAXC], hold2[MAXC];      // per k % 2: running mean, its frames, darker place + 1
+  u64 settle[MAXC];                            // no place held until then (frame())
+  int hdr;                                     // Quest 1: a sensor header row precedes each image (set_hdr)
+  int pe1[MAXC], pe2[MAXC];                    // exposures from the last two header rows
 };
 // the place: trusted from PH_LOCK net votes, held to PH_MAX, PH_MISS off per vote elsewhere; lost after a PH_GAP (ns)
 #define PH_LOCK 10
@@ -43,29 +52,70 @@ struct st {
 // two are within half that difference of each other, votes for itself once there are EM_WARM frames in the means
 #define EM_TAU 8
 #define EM_WARM 10
+// even long/short alternation: the place over E2_PCT% darker is short, held while the two look alike
+#define E2_TAU 16
+#define E2_WARM 24
+#define E2_PCT 3
+// after a camera pause of 200 ms or more, no place is held for SETTLE_NS
+#define SETTLE_NS 6000000000ull
 extern struct st S;
 static u64 now(void) { struct ts t; clock_gettime(1, &t); return (u64)t.s * 1000000000ull + (u64)t.ns; }
 void set_bufs(u8 *scratch, u16 *cells, int *lab, char *out, int thr) {
   S.scratch = scratch; S.cells = cells; S.lab = lab; S.out = out; S.head = S.tail = 0; S.thr = thr;
 }
-void reset_slots(void) { S.nslots = 0; }
-void add_slot(u8 *p, int w, int h, int cam) {
-  int i = S.nslots++; S.slot[i] = p; S.sw[i] = w; S.sh[i] = h; S.cam[i] = cam; S.pend[i] = 0;
+void reset_slots(void) { S.nslots = 0; for (int c = 0; c < MAXC; c++) S.count[c] = 0; }
+void set_pairs(int on) { S.pairs = on; }
+// bpp 1: 8-bit pixels (Quest); bpp 2: 16-bit little-endian words holding 10-bit pixels (the Pico 4's tracking cameras)
+void add_slot(u8 *p, int w, int h, int cam, int bpp) {
+  int i = S.nslots++; S.slot[i] = p; S.sw[i] = w; S.sh[i] = h; S.cam[i] = cam; S.pend[i] = 0; S.sbpp[i] = bpp == 2 ? 2 : 1;
+  if (!S.count[cam]) S.first[cam] = i;
+  S.count[cam]++;
+}
+// Quest 1: a row of sensor data comes before each image
+void set_hdr(int on) { S.hdr = on; }
+// what a buffer holds, sampled; 0 if it's all zeros
+u32 region_hash(const u8 *p, u32 n) {
+  u32 step = n / 61, h = 2166136261u, any = 0;
+  for (u32 o = step / 2; o < n; o += step) { h ^= p[o]; h *= 16777619u; any |= p[o]; }
+  return any ? h : 0;
 }
 u32 n_drop(void) { return S.ndrop; }
 u64 scan_ns(void) { return S.scan_ns; }
 u32 n_scan(void) { return S.nscan; }
 u32 n_poll(void) { return S.npoll; }
 static u32 hash(int i) {
-  const u8 *p = S.slot[i]; u32 n = (u32)(S.sw[i] * S.sh[i]), step = n / 61, h = 2166136261u;
+  const u8 *p = S.slot[i]; u32 n = (u32)(S.sw[i] * S.sh[i] * S.sbpp[i]), step = n / 61, h = 2166136261u;
   for (u32 o = step / 2; o < n; o += step) { h ^= p[o]; h *= 16777619u; }
   return h;
 }
-void prime(void) { for (int i = 0; i < S.nslots; i++) S.shash[i] = hash(i); }
-static int smean(const u8 *p, u32 n) {
+// the last 4 rows of a buffer: written last, so a new image is all there once they changed
+static u32 tail(int i) {
+  u32 w = (u32)S.sw[i] * 4, n = (u32)(S.sw[i] * S.sh[i]), h = 2166136261u;
+  if (S.sbpp[i] == 2) { const u16 *p = (const u16 *)S.slot[i] + n - w; for (u32 o = 3; o < w; o += 7) { h ^= p[o]; h *= 16777619u; } }
+  else { const u8 *p = S.slot[i] + n - w; for (u32 o = 3; o < w; o += 7) { h ^= p[o]; h *= 16777619u; } }
+  return h;
+}
+void prime(void) {
+  for (int i = 0; i < S.nslots; i++) { S.shash[i] = hash(i); if (S.pairs) S.thash[i] = tail(i); }
+  for (int c = 0; c < MAXC; c++) S.lastslot[c] = 0;
+}
+static int smean(const u8 *p, u32 n, int bpp) {  // n pixels
   u32 step = n / 4096, s = 0, c = 0;
-  for (u32 o = step / 2; o < n; o += step) { s += p[o]; c++; }
-  return (int)(s * 10 / c);                  // mean * 10
+  if (bpp == 2) {                              // camera memory is slow to read: a quarter of the samples
+    const u16 *q = (const u16 *)p;
+    step = n / 1021;
+    for (u32 o = step / 2; o < n; o += step) { s += (q[o] & 1023) >> 2; c++; }
+  } else {
+    for (u32 o = step / 2; o < n; o += step) { s += p[o]; c++; }
+  }
+  return (int)(s * 10 / c);                  // mean * 10 (8-bit scale)
+}
+// the frame into scratch, as it is (camera memory is slow to read a pixel at a time, and Frida's compiler doesn't
+// optimise); a 16-bit frame's first row is left out (sensor metadata on some frames)
+static void grab(int i, u32 n) {
+  S.bpp = S.sbpp[i];
+  memcpy(S.scratch, S.slot[i], n * (u32)S.bpp);
+  if (S.bpp == 2) for (u32 j = 0; j < (u32)S.sw[i] / 4; j++) ((u64 *)S.scratch)[j] = 0;
 }
 static void put(const char *s, int len) {
   u32 used = S.head - S.tail;
@@ -142,6 +192,22 @@ static int cycle_short(int c) {
 static int blobs(int w, int h, int T, int mark, int nbl, u64 *sx, u64 *sy, u32 *np, int *pk) {
   u32 n = (u32)(w * h); int cw = w >> 4, ch = h >> 4, nc = cw * ch, hot = nc <= MAXCELL;
   for (int q = 0; q < nc; q++) S.cells[q] = 0;
+  if (S.bpp == 2) {                            // 4 pixels at a time: no 16-bit field >= 4 T in this word
+    u64 add = 0x0001000100010001ull * (u64)(0x8000 - 4 * T);
+    const u64 *p = (const u64 *)S.scratch, *e = p + (n >> 2);
+    for (; p < e; p++) {
+      u64 x = *p & 0x03FF03FF03FF03FFull;
+      if (!((x + add) & 0x8000800080008000ull)) continue;
+      for (int bb = 0; bb < 4; bb++) {
+        if ((int)((x >> (16 * bb)) & 1023) < 4 * T) continue;
+        u32 px = ((u32)(p - (const u64 *)S.scratch) << 2) + bb; int y = (int)(px / (u32)w), xx = (int)(px - (u32)y * (u32)w);
+        if ((y >> 4) >= ch || (xx >> 4) >= cw) continue;
+        int q = (y >> 4) * cw + (xx >> 4);
+        if (hot && S.hot[q]) continue;
+        if (S.cells[q] < 65535) S.cells[q]++;
+      }
+    }
+  } else {
   // fast reject: no byte > T - 1 in this word (at most 127: brighter thresholds only reject less)
   u64 add = 0x0101010101010101ull * (u64)(127 - (T - 1 > 127 ? 127 : T - 1));
   const u64 *q8 = (const u64 *)S.scratch; u32 nw = n >> 3;
@@ -156,6 +222,7 @@ static int blobs(int w, int h, int T, int mark, int nbl, u64 *sx, u64 *sy, u32 *
       if (hot && S.hot[q]) continue;
       if (S.cells[q] < 65535) S.cells[q]++;
     }
+  }
   }
   // union 8-connected bright cells into blobs
   for (int q = 0; q < nc; q++) S.lab[q] = q;
@@ -180,8 +247,9 @@ static int blobs(int w, int h, int T, int mark, int nbl, u64 *sx, u64 *sy, u32 *
     int x0 = (q % cw) * 16, y0 = (q / cw) * 16;
     for (int y = y0; y < y0 + 16; y++) {
       const u8 *row = S.scratch + (u32)y * (u32)w;
+      const u16 *row2 = (const u16 *)S.scratch + (u32)y * (u32)w;
       for (int x = x0; x < x0 + 16; x++) {
-        int v = row[x];
+        int v = S.bpp == 2 ? (row2[x] & 1023) >> 2 : row[x];
         if (v > pk[bi]) pk[bi] = v;
         if (v < T) continue;
         sx[bi] += (u64)(x * 10 + 5); sy[bi] += (u64)(y * 10 + 5); np[bi]++;
@@ -195,11 +263,13 @@ static void frame(int i, u64 t) {
   // a gap this long (frames come at most 39 ms apart) could have let a frame go by unseen: the count's place is lost
   // (the brightness means stay: frames picked up together after a stall can come in out of order, and a mean started
   // over from one of those took a long frame for the odd one; kept, such a frame counts 1/EM_TAU)
-  if (S.last_t[c] && t - S.last_t[c] > PH_GAP) S.phn[c] = 0;
+  if (S.last_t[c] && t - S.last_t[c] > PH_GAP) { S.phn[c] = 0; S.n2[c] = S.hold2[c] = 0; }
+  // restarted: a place learned from its start-up pattern would stick
+  if (S.last_t[c] && t - S.last_t[c] >= 200000000ull) S.settle[c] = t + SETTLE_NS;
   predict(c, t);
   S.last_t[c] = t;
   u32 n = (u32)(w * h);
-  int mean = smean(S.slot[i], n);
+  int mean = smean(S.slot[i], n, S.sbpp[i]);
   u32 k = S.k[c]++;
   int a = S.m1[c], b = S.m2[c];
   S.m2[c] = a; S.m1[c] = mean;
@@ -238,14 +308,41 @@ static void frame(int i, u64 t) {
     if (20 * d > 3 * sum && 4 * qr < d) oddp = j;
   }
   if (oddp >= 0) cyc = -1;
+  // no 3-cycle (Quest Pro side cameras at 60 fps, lit: short only 3-20% darker): the darker place is short
+  int p2 = (int)(k & 1), place2 = -1;
+  if (S.n2[c] < 2) S.e2[c][p2] = mean;
+  else S.e2[c][p2] += (mean - S.e2[c][p2]) / E2_TAU;
+  if (S.n2[c] < 1000000) S.n2[c]++;
+  if (oddp < 0 && cyc < 0) {
+    int x = S.e2[c][0], y = S.e2[c][1], hi = x > y ? x : y, lw = x < y ? x : y;
+    // an even alternation has no k % 3 place: drop a held one
+    if (S.n2[c] >= E2_WARM && lw * 100 < hi * (100 - E2_PCT)) { S.hold2[c] = (x < y ? 0 : 1) + 1; S.phn[c] = 0; }
+    if (S.hold2[c]) place2 = p2 == S.hold2[c] - 1;
+  }
   if (strict || cyc == 1 || oddp == p) {
     if (S.phn[c] > 0 && S.ph[c] != p) S.phn[c] -= PH_MISS;
     else { S.ph[c] = p; if (S.phn[c] < PH_MAX) S.phn[c]++; }
     if (S.phn[c] <= 0) { S.ph[c] = p; S.phn[c] = 1; }
   }
+  if (t < S.settle[c]) { S.phn[c] = 0; S.n2[c] = S.hold2[c] = 0; place2 = -1; }
   // the odd place, else a held place, before the cycle test: found late, it names the wrong frame now and then
   int place = oddp >= 0 ? p == oddp : S.phn[c] >= PH_LOCK ? p == S.ph[c] : -1;
-  int is_short = strict || (place >= 0 ? place : cyc >= 0 ? cyc : alt && S.nostrict[c] >= 60 && S.nalt[c] * 4 >= S.nostrict[c]);
+  int is_short = strict || (place >= 0 ? place : place2 >= 0 ? place2 : cyc >= 0 ? cyc : alt && S.nostrict[c] >= 60 && S.nalt[c] * 4 >= S.nostrict[c]);
+  // Quest 1: the tests above misjudge its long/short alternation, so use the exposure in the header row,
+  // against the larger of the previous two in case frames arrive out of order
+  if (S.hdr) {
+    const u8 *hd = S.slot[i] - w;
+    int e = (hd[6] << 8) | hd[7], before = S.pe1[c] > S.pe2[c] ? S.pe1[c] : S.pe2[c];
+    is_short = e * 8 < before;
+    S.pe2[c] = S.pe1[c]; S.pe1[c] = e;
+  }
+  // the Pico 4's cameras alternate two exposures while its controllers are awake, one so short that most sweeps of a
+  // base station miss it (seen in 0-2% of those frames, in 53-83% of the others), and take one exposure while they
+  // sleep: the brighter frame of each pair is scanned, every other one where the two look alike (within 3%)
+  if (S.pairs) {
+    is_short = k >= 1 && (mean * 97 > a * 100 || (mean * 100 >= a * 97 && !S.lshort[c]));
+    S.lshort[c] = is_short;
+  }
   char line[2400]; int L;
   if (!is_short) {
     L = snprintf(line, sizeof line, "F %d %u %llu %d -1\n", c, k, t / 1000, mean);
@@ -253,7 +350,7 @@ static void frame(int i, u64 t) {
     return;
   }
   u64 t0 = now();
-  memcpy(S.scratch, S.slot[i], n);
+  grab(i, n);
   // saturated blobs (base station dots, lamps), then dimmer ones (>= 4x the frame's mean, at least S.thr) in the cells
   // the saturated ones leave alone: a dot that doesn't saturate, in a room light enough to shorten the exposure
   u64 sx[MAXB], sy[MAXB]; u32 np[MAXB]; int pk[MAXB];
@@ -269,12 +366,57 @@ static void frame(int i, u64 t) {
   line[L++] = '\n';
   put(line, L);
 }
+// The Pico 4's images arrive in bursts over some 10 ms, and a buffer that held still for one poll was often only half
+// written: it counted then, and again when the rest came (70 to 110 frames/s counted of 60, half of them torn, the
+// bright frame of a pair taken for the dark one). An image is all there when its last rows have changed and it holds
+// still; a camera's ring moves on from a buffer before it comes back to it, so the same one doesn't count twice running
+#define DUE 2                                   // the buffers of a ring looked at: the next ones due
+#define LOST 60000000ull                       // ns without an image: the ring's place is lost, all of it is looked at
+#define WRITE_MAX 40000000ull                  // ns: no image takes this long; what changed wasn't one
+static int complete(int i, u64 t) {
+  int c = S.cam[i];
+  if (S.lastslot[c] == i + 1 && t - S.last_t[c] < PH_GAP) { S.pend[i] = 0; return 0; }
+  u32 h = tail(i);
+  if (h == S.thash[i]) { if (t - S.t0[i] > WRITE_MAX) S.pend[i] = 0; return 0; }
+  for (int j = 0; j < S.nslots; j++)           // two images in one poll: the older one first
+    if (j != i && S.cam[j] == c && S.pend[j] && S.t0[j] < S.t0[i] && tail(j) != S.thash[j]) return 0;
+  S.thash[i] = h;
+  // the buffers due next that weren't watched yet: what they hold is old, a missed image's perhaps
+  int f = S.first[c], n = S.count[c], was = S.lastslot[c];
+  for (int d = 1; d <= DUE; d++) {
+    int j = f + (i - f + d) % n, o = was ? (j + 1 - was + n) % n : 1;
+    if (o >= 1 && o <= DUE) continue;          // watched since the last one counted
+    S.shash[j] = hash(j); S.thash[j] = tail(j); S.pend[j] = 0;
+  }
+  S.lastslot[c] = i + 1;
+  return 1;
+}
 int poll(void) {
   int got = 0, first = S.slept;  // the first poll after a sleep until a predicted frame
   S.npoll++;
   S.slept = 0;
+  for (int c = 0; S.pairs && c < MAXC; c++) {  // lost its place: from what the buffers hold now on
+    if (!S.lastslot[c] || now() - S.last_t[c] < LOST) continue;
+    S.lastslot[c] = 0;
+    for (int i = S.first[c]; i < S.first[c] + S.count[c]; i++) { S.shash[i] = hash(i); S.thash[i] = tail(i); S.pend[i] = 0; }
+  }
   for (int i = 0; i < S.nslots; i++) {
+    if (S.pairs && !S.pend[i] && S.lastslot[S.cam[i]]) {  // a ring goes round: only the buffers due next
+      int c = S.cam[i], d = (i + 1 - S.lastslot[c] + S.count[c]) % S.count[c];
+      if (d == 0 || d > DUE) continue;
+    }
     u32 hh = hash(i);
+    if (S.pairs) {  // stamped when it began to change: the rest takes as long as it takes
+      u64 t = now();
+      if (hh != S.shash[i]) {
+        S.shash[i] = hh;
+        if (!S.pend[i] && !(S.lastslot[S.cam[i]] == i + 1 && t - S.last_t[S.cam[i]] < PH_GAP)) {
+          S.pend[i] = 1; S.t0[i] = t;
+          if (first) S.late[S.cam[i]] = 1;
+        }
+      } else if (S.pend[i] && complete(i, t)) { S.pend[i] = 0; frame(i, S.t0[i]); got++; }
+      continue;
+    }
     if (hh != S.shash[i]) { S.shash[i] = hh; S.pend[i] = 1; if (first) S.late[S.cam[i]] = 1; continue; }
     if (S.pend[i]) { S.pend[i] = 0; frame(i, now()); got++; }
   }

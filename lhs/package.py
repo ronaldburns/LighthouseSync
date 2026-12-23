@@ -1,12 +1,13 @@
-"""Packs a LighthouseSync release into out/lhs-release/ from what build.bat, magisk/build_module.py, frame/build.py and
-lhs/build_panel.py built (LHS_VERSION and LHS_REPO set for all of them, as the release workflow does):
+"""Packs a LighthouseSync release into out/lhs-release/ from what build.bat, magisk/build_module.py, pico/build_module.py,
+frame/build.py and lhs/build_panel.py built (LHS_VERSION and LHS_REPO set for all of them, as the release workflow does):
 
   LighthouseSync-steamvr-<version>.zip         the SteamVR driver folder questlhsync/ (driver, dashboard, openvr_api.dll)
   LighthouseSync-quest-module-<version>.zip    the Quest's Magisk module
+  LighthouseSync-pico-module-<version>.zip     the Pico 4's
   LighthouseSync-frame-<version>.tar.gz        the Steam Frame's package (QuestLHSync-frame/ with its install.sh),
                                                and the headset panel in QuestLHSync-frame/lhs/
   install.ps1, install-frame.sh                the one-line installers, pointed at the repository
-  quest-update.json                            Magisk's update feed for the module
+  quest-update.json, pico-update.json          Magisk's update feeds for the modules
   SHA256SUMS                                   all of the above
 
   python lhs/package.py <version> <owner/name>
@@ -36,7 +37,8 @@ NOTICES = (("LICENSE", "LICENSE"), ("THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTIC
     (os.path.join("third_party", *path.split("/")), "licenses/" + name) for path, name in (
         ("openvr/LICENSE", "openvr.txt"), ("minhook/LICENSE.txt", "minhook.txt"), ("frida/COPYING", "frida.txt"),
         ("imgui/LICENSE.txt", "imgui.txt"), ("imgui/PROGGY.txt", "proggy-fonts.txt"), ("fonts/OFL.txt", "fonts-OFL.txt"),
-        ("vulkan/LICENSE", "vulkan-headers.txt"), ("openhouse/LICENSE", "openhouse.txt")))
+        ("vulkan/LICENSE", "vulkan-headers.txt"), ("openhouse/LICENSE", "openhouse.txt"),
+        ("musl/COPYRIGHT", "musl.txt")))
 
 
 def newest(*dirs):
@@ -106,12 +108,13 @@ def main():
         sys.exit(__doc__)
     ver, repo = sys.argv[1].lstrip("v"), sys.argv[2]
     tag = "v" + ver
-    module = os.path.join(OUT, f"QuestLHSync-quest-module-{ver}.zip")
+    modules = {kind: os.path.join(OUT, f"QuestLHSync-{kind}-module-{ver}.zip") for kind in ("quest", "pico")}
     frame = os.path.join(OUT, f"QuestLHSync-frame-{tag}.tar.gz")
     checks = [
         (os.path.join(BIN, "driver_questlhsync.dll"), newest("src/driver", "src/common"), "build.bat"),
         (os.path.join(BIN, "QuestLHSync.exe"), newest("src/dashboard", "src/common", "third_party/imgui"), "build.bat"),
-        (module, newest("magisk/src", "magisk/module", "src/headset"), "python magisk\\build_module.py"),
+        (modules["quest"], newest("magisk/src", "magisk/module", "src/headset"), "python magisk\\build_module.py"),
+        (modules["pico"], newest("pico/src", "pico/module", "magisk/src", "src/headset"), "python pico\\build_module.py"),
         (frame, newest("frame/src", "frame/driver", "frame/package", "src/headset"), "python frame\\build.py"),
         (PANEL, newest("src/panel", "src/dashboard", "src/common", "third_party/imgui", "third_party/vulkan"),
          "python lhs\\build_panel.py"),
@@ -120,29 +123,35 @@ def main():
         if not os.path.exists(path) or os.path.getmtime(path) < src:
             sys.exit(f"{os.path.relpath(path, ROOT)} is missing or older than its sources: run {how} "
                      f"with LHS_VERSION={ver}")
-    with zipfile.ZipFile(module) as z:
-        prop = z.read("module.prop").decode()
-    code = next((int(line.split("=", 1)[1]) for line in prop.splitlines() if line.startswith("versionCode=")), 0)
-    if f"version={tag}" not in prop or "updateJson=" not in prop:
-        sys.exit(f"{os.path.relpath(module, ROOT)} wasn't built for {tag} from {repo}: set LHS_VERSION and LHS_REPO")
+    codes = {}
+    for kind, module in modules.items():
+        with zipfile.ZipFile(module) as z:
+            prop = z.read("module.prop").decode()
+        codes[kind] = next((int(line.split("=", 1)[1]) for line in prop.splitlines() if line.startswith("versionCode=")), 0)
+        feed = f"updateJson=https://github.com/{repo}/releases/latest/download/{kind}-update.json"
+        if f"version={tag}" not in prop.splitlines() or feed not in prop.splitlines():
+            sys.exit(f"{os.path.relpath(module, ROOT)} wasn't built for {tag} from {repo}: set LHS_VERSION and LHS_REPO")
 
     shutil.rmtree(DEST, ignore_errors=True)
     os.makedirs(DEST)
     names = {
         "steamvr": f"LighthouseSync-steamvr-{ver}.zip",
         "quest": f"LighthouseSync-quest-module-{ver}.zip",
+        "pico": f"LighthouseSync-pico-module-{ver}.zip",
         "frame": f"LighthouseSync-frame-{ver}.tar.gz",
     }
     steamvr_zip(os.path.join(DEST, names["steamvr"]))
-    module_zip(module, os.path.join(DEST, names["quest"]))
+    for kind, module in modules.items():
+        module_zip(module, os.path.join(DEST, names[kind]))
     frame_tar(frame, os.path.join(DEST, names["frame"]))
     script("install.ps1", repo, os.path.join(DEST, "install.ps1"))
     script("install-frame.sh", repo, os.path.join(DEST, "install-frame.sh"))
-    with open(os.path.join(DEST, "quest-update.json"), "w", newline="\n") as f:
-        json.dump({"version": tag, "versionCode": code,
-                   "zipUrl": f"https://github.com/{repo}/releases/download/{tag}/{names['quest']}",
-                   "changelog": f"https://github.com/{repo}/releases/download/{tag}/changelog.md"}, f, indent=2)
-        f.write("\n")
+    for kind in modules:
+        with open(os.path.join(DEST, f"{kind}-update.json"), "w", newline="\n") as f:
+            json.dump({"version": tag, "versionCode": codes[kind],
+                       "zipUrl": f"https://github.com/{repo}/releases/download/{tag}/{names[kind]}",
+                       "changelog": f"https://github.com/{repo}/releases/download/{tag}/changelog.md"}, f, indent=2)
+            f.write("\n")
     with open(os.path.join(DEST, "changelog.md"), "w", newline="\n") as f:  # what Magisk shows; the workflow fills it in
         f.write(f"## LighthouseSync {tag}\n\nSee https://github.com/{repo}/releases/tag/{tag}\n")
 

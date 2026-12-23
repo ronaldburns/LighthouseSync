@@ -45,9 +45,9 @@ StateLine State(const Model &m) {
   switch (s.state) {
     case QLHS_NO_HMD:
       return {"Waiting for a supported headset",
-              s.hmd[0] ? "SteamVR's headset isn't a Quest Pro, 3, 3S or Steam Frame, so the lighthouse space is left "
-                         "alone. Turn on Any headset in Settings to use it anyway."
-                       : "Start your streaming app: Steam Link, Air Link, Virtual Desktop, ALVR or another.",
+              s.hmd[0] ? "SteamVR's headset isn't " QLHS_HEADSETS ", so the lighthouse space is left alone. Turn on Any "
+                         "headset in Settings to use it anyway."
+                       : "Start your streaming app: Steam Link, Air Link, Virtual Desktop, ALVR, Pico Connect or another.",
               col::dim};
     case QLHS_SEARCHING:
       return {"Looking for the headset",
@@ -1370,8 +1370,8 @@ void PageSettings(Model &m, View &v, Actions &a) {
               "Any", drv);
   Divider();
   BoolSetting(m, a, "anyHmd", x.any_hmd, "Any headset",
-              "Align to SteamVR's headset even when it isn't a Quest Pro, 3, 3S or Steam Frame, such as another rooted "
-              "headset running lhsyncd. Never a lighthouse headset. Takes effect after SteamVR restarts.",
+              "Align to SteamVR's headset even when it isn't " QLHS_HEADSETS ", such as another rooted headset running "
+              "lhsyncd. Never a lighthouse headset. Takes effect after SteamVR restarts.",
               drv);
   CardEnd();
 
@@ -1579,12 +1579,16 @@ void PageUpdates(Model &m, View &v, Actions &a) {
   else KeyValue("Headset software", m.have_extra && m.ex.module_version[0] ? m.ex.module_version : "Unknown");
   const bool elsewhere = m.panel.connected && !m.panel.repo.empty() && !SameRepo(m.panel.repo, m.prefs.repo);
   if (!u.latest.empty() && !elsewhere) KeyValue("Latest", u.latest);  // the PC's source's, which isn't the headset's then
-  bool quest = model && strstr(model, "Quest");
+  const bool magisk = model && (strstr(model, "Quest") || (strstr(model, "Pico 4") && !strstr(model, "Ultra")));
+  const bool other = model && (strstr(model, "Galaxy") || strstr(model, "SM-I610") || strstr(model, "Ultra"));
   bool frame = model && strstr(model, "Frame");
   if (m.panel.connected) {
     HeadsetUpdates(m, v, a);
-    frame = true;  // nothing about Quests here
-  } else if (!quest) {
+    frame = true;  // nothing about the other headsets here
+  } else if (other) {
+    Gap(6);
+    Wrapped("This headset's part comes from another project, which has its updates.", col::dim, kBody);
+  } else if (!magisk) {
     Gap(6);
     Wrapped(frame ? "On the Steam Frame, open a terminal in desktop mode and run this:"
                   : "On a Steam Frame, open a terminal in desktop mode and run this:",
@@ -1597,10 +1601,10 @@ void PageUpdates(Model &m, View &v, Actions &a) {
             "install the next time it starts.",
             col::faint, kSmall + 0.5f);
   }
-  if (!frame) {
+  if (!frame && !other) {
     Gap(6);
-    Wrapped(quest ? "Magisk updates the module: open Magisk, go to Modules and tap Update on LighthouseSync."
-                  : "On a Quest, Magisk updates the module: open Magisk, go to Modules and tap Update on LighthouseSync.",
+    Wrapped(magisk ? "Magisk updates the module: open Magisk, go to Modules and tap Update on LighthouseSync."
+                  : "On a Quest or Pico 4, Magisk updates the module: open Magisk, go to Modules and tap Update on LighthouseSync.",
             col::dim, kBody);
   }
   CardEnd();

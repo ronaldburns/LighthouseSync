@@ -26,6 +26,9 @@
 #define LHS_COMMIT ""
 #endif
 
+// the headsets there's a headset part for, as the dashboard and the logs name them
+#define QLHS_HEADSETS "a Quest, Pico 4, Galaxy XR or Steam Frame"
+
 #define LHS_W_(s) L##s
 #define LHS_W(s) LHS_W_(s)
 

@@ -34,7 +34,7 @@ Where the headset gets its updates from can only be changed on the headset itsel
   workflow built the file, and from which commit:
 
   ```sh
-  gh attestation verify LighthouseSync-steamvr-1.28.4.zip --repo ronaldburns/LighthouseSync
+  gh attestation verify LighthouseSync-steamvr-1.28.5.zip --repo ronaldburns/LighthouseSync
   ```
 
 - Releases are built only from `master`, on GitHub's runners, without caches. Every action is pinned

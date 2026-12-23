@@ -2,6 +2,15 @@
 
 What LighthouseSync changed, newest first. The first two numbers of a version are the QuestLHSync version it's built on, so 1.28.3 is QuestLHSync 1.28 with LighthouseSync's own changes. QuestLHSync's changes are in [its releases](https://github.com/CreoleVR/QuestLHSync/releases).
 
+## 1.28.5 (2026-12-23)
+
+- **More headsets.** Rooted Pico 4, 4 Pro and 4 Enterprise, Quest 1 and Quest 2, and the Pico 4 Ultra and the Galaxy XR with a headset part from somebody else. [Which ones, and how well they're tested](docs/headsets.md).
+- **Two Quest Pro problems fixed.** With newer headset software it could find no base stations, and with ALVR the Touch Pro controllers lost their button clicks.
+- **The Devices page no longer loses your dongles.** On PCs set to use UTF-8 for all programs, the list of USB dongles could be missing.
+- **LighthouseSync comes with its tests.** They run its own code in simulated rooms, on every pull request and before every release. [What they cover](tests/README.md), and how to measure the accuracy in your own room.
+
+Everything in detail: [release notes for 1.28.5](docs/releases/1.28.5.md).
+
 ## 1.28.4 (2026-12-22)
 
 - **The room no longer tips by mistake.** With three or more base stations, LighthouseSync works out which way is level from what the headset's cameras see. After the headset's tracking slipped, or you came back into the room, it could judge that from a few seconds and be about 1° wrong for a while. That moved trackers by up to 2 cm for every metre from the main base station. Now it takes half a minute's worth of sightings, or a difference too big to be a mistake.

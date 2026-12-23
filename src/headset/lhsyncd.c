@@ -5,6 +5,8 @@
 //   TCP 47280  per client: "H QuestLHSync 1 serial=.. model=.. fw=.. module=..", "C <len> <name>" + the camera
 //              calibration (read-only), then lhsight's lines (F/T/I/W/E) as they come.
 //              The client sends "P <seq> <pc_ns>"; the reply "Q <seq> <pc_ns> <mono_ns>" is its clock sync.
+//              "R" asks for lhsight to be started afresh (the driver does when its frames look wrong): at most once
+//              per RESET_MIN s, whoever asks
 // lhsight (the headset's camera reader: reads the camera buffers, writes nothing) runs only while a client is connected,
 // and is stopped a few seconds after the last one leaves.
 #include <arpa/inet.h>
@@ -30,6 +32,7 @@
 #define UDP_PORT 47281
 #define MAXC 4
 #define OUTCAP (8 << 20)
+#define RESET_MIN 30.0
 
 static void logi(const char *fmt, ...) {
   char b[512];
@@ -147,7 +150,8 @@ static int child_fd = -1;
 static char cbuf[1 << 16];
 static size_t clen;
 static double stop_at, kill_at, restart_at;
-static int failures;
+static int failures, resetting, want_reset;
+static double reset_at = -1e9;
 
 static void start_capture(void) {
   int p[2];
@@ -174,6 +178,14 @@ static void stop_capture(void) {
   kill_at = mono() + 3;
 }
 
+static void reset_capture(void) {  // a client's "R"
+  if (child <= 0 || kill_at || mono() - reset_at < RESET_MIN) return;
+  reset_at = mono();
+  resetting = 1;
+  say("I lhsyncd: restarting lhsight (the PC asked)");
+  stop_capture();
+}
+
 static void reap(void) {
   if (child <= 0) return;
   int st;
@@ -182,7 +194,11 @@ static void reap(void) {
     if (child_fd >= 0) { close(child_fd); child_fd = -1; }
     child = 0;
     kill_at = 0;
-    if (ncl) {
+    int asked = resetting;
+    resetting = 0;
+    if (ncl && asked) {
+      restart_at = mono() + 0.5;
+    } else if (ncl) {
       failures++;
       double wait = failures < 3 ? 2 : failures < 6 ? 10 : 30;
       say("W lhsight exited (status %d), restarting in %.0f s", st, wait);
@@ -334,6 +350,8 @@ int main(int argc, char **argv) {
             char r[96];
             int k = snprintf(r, sizeof r, "Q %u %lld %lld\n", seq, pc, t);
             cl_queue(c, r, k);
+          } else if (!strcmp(c->in + s, "R")) {
+            want_reset = 1;
           }
           s = j + 1;
         }
@@ -342,6 +360,7 @@ int main(int argc, char **argv) {
         if (c->ilen >= sizeof c->in - 1) c->ilen = 0;
       }
     }
+    if (want_reset) { want_reset = 0; reset_capture(); }  // after the loop: saying it can drop a client
     for (int i = ncl - 1; i >= 0; i--)
       if (now - cl[i].last_rx > 15) { logi("client silent for 15 s, dropped"); cl_close(i); }
     if (cpi >= 0 && (pf[cpi].revents & (POLLIN | POLLHUP))) pump();

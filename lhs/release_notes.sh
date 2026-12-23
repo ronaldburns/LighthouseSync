@@ -1,7 +1,7 @@
 #!/bin/bash
 # The release notes, as markdown on stdout. The Release workflow runs it; to see them beforehand, in a full clone:
 #
-#   VERSION=1.28.4 bash lhs/release_notes.sh
+#   VERSION=1.28.5 bash lhs/release_notes.sh
 #
 # They start with docs/releases/<version>.md, else the version's part of CHANGELOG.md, else only list the commits.
 # The dashboard shows them up to "## In detail" (Plain in src/dashboard/ui.cpp; before 1.28.3 the first 1600 characters),
@@ -49,7 +49,7 @@ irm $latest/install.ps1 | iex
 curl -fsSL $latest/install-frame.sh | bash
 \`\`\`
 
-**Quest (rooted, with Magisk):** install \`LighthouseSync-quest-module-$VERSION.zip\` from Magisk's Modules page. Magisk offers new versions after that.
+**Quest or Pico 4 (rooted, with Magisk):** install \`LighthouseSync-quest-module-$VERSION.zip\` or \`LighthouseSync-pico-module-$VERSION.zip\` from Magisk's Modules page. Magisk offers new versions after that. [Other headsets]($blob/docs/headsets.md)
 
 ## About this release
 

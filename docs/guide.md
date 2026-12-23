@@ -11,11 +11,12 @@
 
 ## What you need
 
-- A **Steam Frame**, which needs no root, or a **Quest Pro, Quest 3 or Quest 3S** rooted with
-  [Magisk](https://github.com/topjohnwu/Magisk).
+- A **Steam Frame**, which needs no root, or a **Quest** or **Pico 4** rooted with
+  [Magisk](https://github.com/topjohnwu/Magisk). A Pico 4 Ultra and a Galaxy XR work with a headset part from somebody
+  else. [Headsets](headsets.md) says which ones are tested, and how.
 - **SteamVR base stations,** 1.0 or 2.0. Using both kinds at once takes [OpenHouse](openhouse.md).
-- **Windows with SteamVR,** with the headset streamed by Steam Link, Air Link, Virtual Desktop, ALVR
-  or anything else.
+- **Windows with SteamVR,** with the headset streamed by Steam Link, Air Link, Virtual Desktop, ALVR,
+  Pico Connect or anything else.
 - The PC and the headset on the **same local network.**
 - At least **one tracker or controller switched on.** SteamVR only shows base stations while one is.
 
@@ -45,11 +46,12 @@ curl -fsSL https://github.com/ronaldburns/LighthouseSync/releases/latest/downloa
 SteamVR on the headset restarts once to load its driver. To install without automatic updates, end the
 command with `bash -s -- --no-auto-update` instead of `bash`.
 
-### Quest
+### Quest or Pico 4
 
-Download `LighthouseSync-quest-module-<version>.zip` from the
+Download `LighthouseSync-quest-module-<version>.zip` or `LighthouseSync-pico-module-<version>.zip` from the
 [latest release](https://github.com/ronaldburns/LighthouseSync/releases/latest), install it in the
-Magisk app (**Modules > Install from storage**) and reboot.
+Magisk app (**Modules > Install from storage**) and reboot. [Headsets](headsets.md) has more on each one, and on the
+Pico 4 Ultra and the Galaxy XR.
 
 ### Then
 
@@ -182,7 +184,7 @@ window with SteamVR's desktop view.
   it the next time the headset starts, before SteamVR does. To install it right away, use the headset's
   LighthouseSync page or the PC's Updates page, or run the install command again. That restarts SteamVR on
   the headset.
-- **Quest:** open Magisk, go to **Modules** and tap **Update** on LighthouseSync.
+- **Quest or Pico 4:** open Magisk, go to **Modules** and tap **Update** on LighthouseSync.
 
 ### Following somebody's fork
 
@@ -194,7 +196,7 @@ Each copy of LighthouseSync gets its updates from the repository that built it. 
 - **Steam Frame:** run the install command from the other repository. The Updates page has it ready to copy
   when the PC and the headset follow different ones. The PC can't change it, so nobody else on your network
   can either.
-- **Quest:** install the Magisk module from the other repository's release.
+- **Quest or Pico 4:** install the Magisk module from the other repository's release.
 
 A release is a program that runs on your PC and headset. LighthouseSync checks that a download arrived whole,
 but it can't tell whether it's safe, so follow only people you trust.
@@ -213,4 +215,4 @@ but it can't tell whether it's safe, so follow only people you trust.
   curl -fsSL https://github.com/ronaldburns/LighthouseSync/releases/latest/download/install-frame.sh | bash -s -- --uninstall
   ```
 
-- **Quest:** remove the module in the Magisk app and reboot.
+- **Quest or Pico 4:** remove the module in the Magisk app and reboot.

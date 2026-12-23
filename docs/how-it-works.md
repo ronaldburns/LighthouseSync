@@ -11,7 +11,7 @@ happens when a base station, the headset's tracking or the light in the room cha
 
 ## The problem
 
-A Steam Frame or a Quest works out where it is with its own cameras. Vive trackers and Index controllers do it with
+A Steam Frame, a Quest or a Pico works out where it is with its own cameras. Vive trackers and Index controllers do it with
 SteamVR's base stations. Both work well, but each has its own idea of where your room is and which way it faces, and
 the headset's drifts a little over time. Without something that connects the two, your trackers end up next to your body.
 
@@ -107,6 +107,8 @@ measured on it.
 
 - It needs to see base stations. If the cameras saw none in the three seconds before the headset's tracking jumped, it
   can take 15 seconds or more to recover.
+- If SteamVR's space is tilted by 1.5° or more against the headset's, the first alignment can be wrong, and can stay so for
+  minutes. That's from the [simulated rooms](../tests/README.md). Two real walks with up to 2.1° aligned right.
 - It can't make the base stations or the headset track better than they do. If a tracker is covered, it's covered.
 - It doesn't correct your view, only trackers, controllers and other lighthouse devices.
 - It doesn't replace SteamVR's lighthouse driver. For more trackers per dongle, see [OpenHouse](openhouse.md).

@@ -70,7 +70,17 @@ static std::string Now() {
 }
 
 // ================================================================ optics
+PicoHead g_pico_head;
+
+// a, b: the direction's x/z and y/z. Out: the distorted normalized image point (pixel = c + f * it)
 void CamCal::Dist(double a, double b, double &u, double &v) const {
+  if (model == kOmni) {  // onto the unit sphere, projected from xi behind its centre, then radtan
+    double n = std::sqrt(a * a + b * b + 1), den = 1 + xi * n, mx = a / den, my = b / den;
+    double r2 = mx * mx + my * my, rad = 1 + r2 * (k[0] + r2 * k[1]);
+    u = mx * rad + 2 * p[0] * mx * my + p[1] * (r2 + 2 * mx * mx);
+    v = my * rad + p[0] * (r2 + 2 * my * my) + 2 * p[1] * mx * my;
+    return;
+  }
   double r = std::hypot(a, b), th = std::atan(r), th2 = th * th;
   double thd = th * (1 + th2 * (k[0] + th2 * (k[1] + th2 * (k[2] + th2 * (k[3] + th2 * (k[4] + th2 * k[5]))))));
   double s = r > 1e-12 ? thd / r : 1.0;
@@ -82,6 +92,36 @@ void CamCal::Dist(double a, double b, double &u, double &v) const {
 // Newton on the forward model
 bool CamCal::Unproject(double px, double py, V3 &d) const {
   double tu = (px - cx) / f, tv = (py - cy) / fy;
+  if (model == kOmni) {  // radtan undone by Newton, then lifted back onto the sphere (Mei)
+    auto rt = [&](double mx, double my, double &u, double &v) {
+      double r2 = mx * mx + my * my, rad = 1 + r2 * (k[0] + r2 * k[1]);
+      u = mx * rad + 2 * p[0] * mx * my + p[1] * (r2 + 2 * mx * mx);
+      v = my * rad + p[0] * (r2 + 2 * my * my) + 2 * p[1] * mx * my;
+    };
+    double mx = tu, my = tv;
+    const double h = 1e-7;
+    for (int i = 0; i < 30; i++) {
+      double u, v, ua, va, ub, vb;
+      rt(mx, my, u, v);
+      rt(mx + h, my, ua, va);
+      rt(mx, my + h, ub, vb);
+      double eu = u - tu, ev = v - tv;
+      if (std::fabs(eu) + std::fabs(ev) < 1e-12) break;
+      double J11 = (ua - u) / h, J21 = (va - v) / h, J12 = (ub - u) / h, J22 = (vb - v) / h;
+      double det = J11 * J22 - J12 * J21;
+      if (!std::isfinite(det) || std::fabs(det) < 1e-12) return false;
+      mx -= (J22 * eu - J12 * ev) / det;
+      my -= (-J21 * eu + J11 * ev) / det;
+    }
+    double r2 = mx * mx + my * my, disc = 1 + (1 - xi * xi) * r2;
+    if (!std::isfinite(disc) || disc < 0) return false;
+    double fac = (xi + std::sqrt(disc)) / (1 + r2);
+    V3 P{fac * mx, fac * my, fac - xi};
+    double n = norm(P);
+    if (!std::isfinite(n) || n <= 0) return false;
+    d = P * (1 / n);
+    return true;
+  }
   double rd = std::hypot(tu, tv), th = std::min(std::max(rd, 0.0), 1.5);
   double s = rd > 1e-12 ? std::tan(th) / rd : 1.0, a = tu * s, b = tv * s;
   const double h = 1e-6;
@@ -107,11 +147,15 @@ bool Optics::Load(const std::string &json, std::string *err) {
   if (!JParse(json, root)) { if (err) *err = "calibration isn't JSON"; return false; }
   const JVal *kind = root.get("kind");
   if (kind && kind->t == JVal::Str && kind->s == "steam_frame") return LoadFrame(root, err);
+  // two headset parts call theirs "pico": lhsyncd on a rooted Pico 4 lists "cameras", PicoLHSync on a Pico 4 Ultra has
+  // Meta's layout
+  const bool pico = kind && kind->t == JVal::Str && kind->s == "pico", ultra = pico && root.get("PicoCameraCalibration");
+  if (pico && !ultra) return LoadPico(root, err);
   // A separate root key makes older PC drivers reject Galaxy XR profiles
   // instead of silently interpreting [fx,fy,cx,cy] as Meta's [f,cx,cy].
   bool gxr_sensor = kind && kind->t == JVal::Str && kind->s == "galaxy_xr_sensor";
   bool gxr = gxr_sensor || (kind && kind->t == JVal::Str && kind->s == "galaxy_xr");
-  const JVal *cams = root.get(gxr ? "GxrCameraCalibration" : "CameraCalibration");
+  const JVal *cams = root.get(ultra ? "PicoCameraCalibration" : gxr ? "GxrCameraCalibration" : "CameraCalibration");
   if (!cams || cams->t != JVal::Arr) { if (err) *err = "no CameraCalibration"; return false; }
   CamCal out[kMaxCam];
   int n = 0;
@@ -152,10 +196,11 @@ bool Optics::Load(const std::string &json, std::string *err) {
     n++;
   }
   if (!n) { if (err) *err = "no tracking camera calibration"; return false; }
+  if (ultra) FromPicoUltra(out);
   for (int i = 0; i < kMaxCam; i++) cams_[i] = out[i];
   const JVal *dev = root.get("Device"), *type = dev ? dev->get("DeviceType") : nullptr;
   device_ = type && type->t == JVal::Str ? type->s : "";
-  headset_ = gxr ? kGalaxyXR : kQuest;
+  headset_ = ultra ? kPicoUltra : gxr ? kGalaxyXR : kQuest;
   exact_time_ = gxr_sensor;  // Backend converted QVR sensor BOOTTIME to daemon MONOTONIC.
   return true;
 }
@@ -232,6 +277,87 @@ bool Optics::LoadFrame(const JVal &root, std::string *err) {
   device_ = model && model->t == JVal::Str ? model->s : "Steam Frame";
   headset_ = kFrame;
   exact_time_ = true;
+  return true;
+}
+
+// PicoLHSync (github.com/orzkwsk/QuestLHSync-Pico4Ultra) sends the cameras against the headset's IMU (x up, y left, z
+// back), with fixed offsets in place and size that its own driver takes off again. The numbers are that driver's
+void Optics::FromPicoUltra(CamCal *cams) const {
+  constexpr M3 head_from_imu{{{0, -1, 0}, {1, 0, 0}, {0, 0, 1}}};
+  constexpr V3 offset{-0.02, 0.05, 0.04};
+  constexpr double kScale = 1 - 0.0058;
+  for (int i = 0; i < kMaxCam; i++) {
+    CamCal &c = cams[i];
+    if (!c.valid) continue;
+    c.R = head_from_imu * c.R;
+    c.t = head_from_imu * (c.t - offset);
+    c.f /= kScale;
+    c.fy /= kScale;
+    c.cy -= 1;
+  }
+}
+
+// The Pico 4's lhsyncd sends {"kind": "pico", "device": ..., "cameras": [{"id", "w", "h", "intrinsics": [xi, fu, fv,
+// pu, pv], "distortion": [k1, k2, p1, p2], "T_BS": body (IMU) <- camera, 4x4 row-major}]} from its factory
+// calibration (/mnt/vendor/persist/pvr/mav0/cam<i>/sensor.yaml, Kalibr's omni-radtan). The head <- body transform is
+// built from the cameras' layout (PicoHead in sync.h).
+bool Optics::LoadPico(const JVal &root, std::string *err) {
+  const JVal *cams = root.get("cameras");
+  if (!cams || cams->t != JVal::Arr) { if (err) *err = "not a Pico calibration (no cameras)"; return false; }
+  struct Raw { int id, w, h; std::vector<double> in, dist, T; };
+  std::vector<Raw> raw;
+  for (auto &c : cams->a) {
+    const JVal *id = c.get("id"), *w = c.get("w"), *h = c.get("h"), *in = c.get("intrinsics"), *di = c.get("distortion"),
+               *T = c.get("T_BS");
+    if (!id || !w || !h || !in || !di || !T) continue;
+    Raw r{(int)id->num(-1), (int)w->num(0), (int)h->num(0), in->nums(), di->nums(), T->nums()};
+    if (r.id < 0 || r.id >= kMaxCam || r.w <= 0 || r.h <= 0 || r.in.size() != 5 || r.dist.size() != 4 || r.T.size() != 16)
+      continue;
+    raw.push_back(r);
+  }
+  if (raw.empty()) { if (err) *err = "no usable camera in the Pico calibration"; return false; }
+  // head <- body: body +x up, +y left, -z forward (flipped: +x down, +y right), then the pitch trim about head x
+  const PicoHead &ph = g_pico_head;
+  M3 R0;
+  double s = ph.flip ? -1 : 1;
+  R0.m[0][0] = 0; R0.m[0][1] = -s; R0.m[0][2] = 0;  // head x (right)
+  R0.m[1][0] = s; R0.m[1][1] = 0;  R0.m[1][2] = 0;  // head y (up)
+  R0.m[2][0] = 0; R0.m[2][1] = 0;  R0.m[2][2] = 1;  // head z (back)
+  double a = -ph.pitch_deg * 3.14159265358979323846 / 180, ca = std::cos(a), sa = std::sin(a);
+  M3 Rx;
+  Rx.m[0][0] = 1; Rx.m[0][1] = 0;  Rx.m[0][2] = 0;
+  Rx.m[1][0] = 0; Rx.m[1][1] = ca; Rx.m[1][2] = -sa;
+  Rx.m[2][0] = 0; Rx.m[2][1] = sa; Rx.m[2][2] = ca;
+  M3 Rhb = Rx * R0;
+  // the head's origin in the body frame: the cameras' middle, eye_depth behind them
+  V3 mid{0, 0, 0};
+  for (auto &r : raw) mid = mid + V3{r.T[3], r.T[7], r.T[11]} * (1.0 / raw.size());
+  V3 ob = mid + T(R0) * V3{0, 0, ph.eye_depth};
+  CamCal out[kMaxCam];
+  int n = 0;
+  for (auto &r : raw) {
+    CamCal &k = out[r.id];
+    M3 Rbc;
+    for (int i = 0; i < 3; i++)
+      for (int j = 0; j < 3; j++) Rbc.m[i][j] = r.T[i * 4 + j];
+    V3 tbc{r.T[3], r.T[7], r.T[11]};
+    k.model = CamCal::kOmni;
+    k.w = r.w; k.h = r.h;
+    k.xi = r.in[0]; k.f = r.in[1]; k.fy = r.in[2]; k.cx = r.in[3]; k.cy = r.in[4];
+    k.k[0] = r.dist[0]; k.k[1] = r.dist[1]; k.p[0] = r.dist[2]; k.p[1] = r.dist[3];
+    bool finite = std::isfinite(k.xi + k.f + k.fy + k.cx + k.cy + k.k[0] + k.k[1] + k.p[0] + k.p[1]) && k.f > 0 && k.fy > 0;
+    if (!finite) { k = CamCal(); continue; }
+    k.R = Rhb * Rbc;
+    k.t = Rhb * (tbc - ob);
+    k.valid = true;
+    n++;
+  }
+  if (!n) { if (err) *err = "no usable camera in the Pico calibration"; return false; }
+  for (int i = 0; i < kMaxCam; i++) cams_[i] = out[i];
+  const JVal *dev = root.get("device");
+  device_ = dev && dev->t == JVal::Str && !dev->s.empty() ? dev->s : "Pico";
+  headset_ = kPico;
+  exact_time_ = false;
   return true;
 }
 
@@ -350,6 +476,12 @@ double FrameGrid::Learn(const std::deque<double> &h, double prev) {
 double FrameGrid::period(int cam) const {
   auto it = c_.find(cam);
   return it == c_.end() ? 0 : it->second.p;
+}
+
+bool FrameGrid::Steady(int cam) const {
+  auto it = c_.find(cam);
+  return it != c_.end() && it->second.p > 0 && it->second.h.size() >= 40 &&
+         FoldSpread(it->second.h, it->second.p) <= 0.5 * it->second.p;
 }
 
 bool FrameGrid::Lag(int cam, double t, double &lag) {
@@ -3095,8 +3227,116 @@ bool Sync::SetCalibration(const std::string &json, std::string *err) {
   return true;
 }
 
+// ---------------------------------------------------------------- the headset's camera reader
+void ReaderWatch::Frame(int cam, double now, bool is_short) {
+  if (start_ < 0) start_ = now;
+  Cam &c = c_[cam];
+  if (now - c.last > 2) { c.first = now; c.shorts.clear(); }  // off or asleep until now: judged from here on
+  c.last = now;
+  if (is_short) c.shorts.push_back(now);
+  while (!c.shorts.empty() && c.shorts.front() < now - WIN) c.shorts.pop_front();
+}
+
+std::string ReaderWatch::Fault(double now, const std::function<bool(int)> &rhythm) const {
+  if (start_ < 0 || now - start_ < SETTLE) return "";
+  int live = 0;
+  for (auto &kv : c_) live += now - kv.second.last < 2 && now - kv.second.first > SETTLE;
+  if (!live) return "";  // the headset is off, asleep or just back
+  for (auto &kv : c_)
+    if (now - kv.second.last > 10) return Fmt("camera %d stopped sending", kv.first);
+  for (auto &kv : c_)
+    if (now - kv.second.first > SETTLE && kv.second.shorts.size() >= 100 && !rhythm(kv.first))
+      return Fmt("camera %d's short frames keep no rhythm", kv.first);
+  return "";
+}
+
+std::map<std::string, double> Solver::SeenShares(double t0) {
+  constexpr int kView = 300;        // short frames in view
+  constexpr double kNearDeg1 = 1.0;  // deg
+  std::map<std::string, double> out;
+  if (!has_x_ || !in_image_) return out;
+  std::vector<std::string> keys;
+  std::vector<V3> S, Z, Pq, Zq;
+  Stations(keys, S, Z);
+  if (keys.empty()) return out;
+  t0 = std::max(t0, since_);
+  Rays r = Bright(GetRays(t0));
+  std::vector<CamFrame> fr;
+  {
+    std::lock_guard<std::mutex> g(m_);
+    for (auto &f : frames_)
+      if (f.t >= t0) fr.push_back(f);
+  }
+  Predict(x_, S, Z, Pq, Zq);
+  std::vector<std::set<std::pair<int, double>>> saw(keys.size());
+  for (size_t n = 0; n < r.size(); n++) {
+    if (!std::isfinite(r.G[n])) continue;
+    int k;
+    double a;
+    Nearest(Pq, Zq, r.O[n], r.D[n], k, a);
+    if (a < kNearDeg1) saw[k].insert({r.C[n], r.G[n]});
+  }
+  for (size_t k = 0; k < keys.size(); k++) {
+    int view = 0, seen = 0;
+    for (auto &f : fr) {
+      V3 U = Pq[k] - f.o;
+      double d = norm(U);
+      if (!(dot(U, Zq[k]) >= 0.2 * d) || !in_image_(f.cam, T(f.R) * (U * (1 / d)))) continue;
+      view++;
+      seen += saw[k].count({f.cam, f.g}) > 0;
+    }
+    if (view >= kView) out[keys[k]] = seen / (double)view;
+  }
+  return out;
+}
+
+// Every kWatchEvery s: a fault of the camera reader that held kFaultHold s has the headset start it afresh. It may be
+// something else (a covered camera), so kResetGap s between two and kResetMax per kResetWin s. A station in view that
+// next to no frame sees while two others are seen is only logged: an alignment on lamps looks the same, and what share
+// of its frames sees a healthy station isn't known yet
+constexpr double kWatchEvery = 5.0, kFaultHold = 30.0, kResetGap = 120.0, kResetWin = 1800.0, kShareSay = 300.0;
+constexpr size_t kResetMax = 3;
+void Sync::WatchReader(double now) {
+  if (now - last_watch_ < kWatchEvery) return;
+  last_watch_ = now;
+  std::string fault;
+  {
+    std::lock_guard<std::mutex> g(net_);
+    if (!have_optics_ || optics_.headset() != Optics::kPico) return;
+    fault = watch_.Fault(now, [&](int cam) { return grid_.Steady(cam); });
+  }
+  if (locked_ && now - share_said_ >= kShareSay) {
+    auto shares = solver_.SeenShares(now - 120);
+    std::string s;
+    for (auto &kv : shares) s += Fmt("%s %s %.1f%%", s.empty() ? "" : ",", kv.first.c_str(), kv.second * 100);
+    if (shares.size() >= 2) {
+      share_said_ = now;
+      log_("base stations seen, of the frames they were in view of:" + s);
+    }
+  }
+  if (fault != fault_) { fault_ = fault; fault_since_ = now; }
+  if (fault.empty() || now - fault_since_ < kFaultHold || now - reset_t_ < kResetGap) return;
+  while (!resets_t_.empty() && resets_t_.front() < now - kResetWin) resets_t_.pop_front();
+  if (resets_t_.size() >= kResetMax) return;
+  reset_t_ = now;
+  resets_t_.push_back(now);
+  fault_.clear();
+  const bool on = auto_reset_;
+  log_(Fmt("camera reader: %s: %s", fault.c_str(), on ? "starting it afresh" : "autoReset is off"));
+  Rec(now, "I reader reset %s: %s", on ? "asked" : "off", fault.c_str());
+  if (!on) return;
+  {
+    std::lock_guard<std::mutex> g(net_);
+    watch_.Start();
+    grid_ = FrameGrid(grid_quest_);
+    grid_logged_.clear();
+  }
+  if (reader_reset_) reader_reset_();
+}
+
 void Sync::HeadsetReset() {
   std::lock_guard<std::mutex> g(net_);
+  watch_.Start();
   clock_.Clear();
   grid_ = FrameGrid(grid_quest_);
   grid_logged_.clear();
@@ -3386,6 +3626,7 @@ void Sync::OnLine(double pc, const char *line) {
   // the Frame stamps its frames itself, and so does a Galaxy XR with sensor stamps; the Quest's are when lhsight found
   // them, the grid takes the poll lag off. With exact times the grid still learns the frame period, for the channel check
   bool grid_lag = nb >= 0 && grid_.Lag(cam, hs, lag);
+  watch_.Frame(cam, pc, nb >= 0);
   if (optics_.exact_time()) lag = 0;
   bool have_lag = nb >= 0 && (optics_.exact_time() || grid_lag);
   if (nb >= 0) {  // the frame period: log it when it's found or moves
@@ -4085,6 +4326,7 @@ Transform Sync::Tick(double now) {
             sp.right, sp.nr);
       }
     }
+    WatchReader(now);
     if (now - last_level_ >= 10) {
       last_level_ = now;
       LevelStep(raw, now);
