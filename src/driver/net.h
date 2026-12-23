@@ -2,7 +2,8 @@
 // stream per session.
 //   discovery  UDP 47281: "QLHS?" (broadcast + configured hosts) -> "QLHS 1 <serial> <tcp port> <model>"
 //   stream     TCP 47280: "H ..." hello, "C <len> <name>" + the camera calibration, then lhsight's lines
-//              (F frames, T heartbeats, I/W/E messages); "P <seq> <pc_ns>" -> "Q <seq> <pc_ns> <mono_ns>" round trips
+//              (F frames, T heartbeats, I/W/E messages); "P <seq> <pc_ns>" -> "Q <seq> <pc_ns> <mono_ns>" round trips;
+//              "R" starts lhsight afresh (an lhsyncd without it ignores the line)
 #pragma once
 #include <atomic>
 #include <functional>
@@ -41,6 +42,7 @@ class HeadsetLink {
   std::string fw() const { std::lock_guard<std::mutex> g(m_); return fw_; }
   double last_frame() const { return last_frame_; }  // QPC s of the newest camera frame line
   double connected_at() const { return connected_at_; }
+  void ResetReader() { reset_reader_ = true; }  // the next line sent asks lhsyncd to start its camera reader afresh
 
  private:
   struct Found { std::string ip, serial, model; int port; };
@@ -48,7 +50,7 @@ class HeadsetLink {
   LogFn log_;
   RecFn rec_;
   std::thread th_;
-  std::atomic<bool> run_{false}, wanted_{false};
+  std::atomic<bool> run_{false}, wanted_{false}, reset_reader_{false};
   std::atomic<State> state_{kIdle};
   std::atomic<double> last_frame_{0}, connected_at_{0};
   mutable std::mutex m_;

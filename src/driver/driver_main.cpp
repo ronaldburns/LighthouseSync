@@ -234,6 +234,25 @@ static void Detour(void *self, uint32_t id, const vr::DriverPose_t &pose, uint32
   g_orig[I](self, id, pose, size);
 }
 
+// another interface whose vtable holds fn ("IVRDriverInput_004's method 1"), else empty
+static std::string SharedWith(void *fn, const char *self) {
+  static const char *const fam[] = {"IVRDriverInput", "IVRServerDriverHost", "IVRProperties", "IVRSettings",
+                                    "IVRDriverLog", "IVRResources", "IVRIOBuffer", "IVRDriverManager",
+                                    "IVRDriverSpatialAnchors", "IVRCompositorPluginProvider",
+                                    "IVRIPCResourceManagerClient", "IVRWatchdogHost"};
+  for (const char *f : fam)
+    for (int n = 1; n <= 9; n++) {
+      std::string v = Fmt("%s_%03d", f, n);
+      if (v == self) continue;
+      vr::EVRInitError e = vr::VRInitError_None;
+      void *o = vr::VRDriverContext()->GetGenericInterface(v.c_str(), &e);
+      if (!o) continue;
+      for (int k = 0; k < 16; k++)
+        if ((*(void ***)o)[k] == fn) return Fmt("%s's method %d", v.c_str(), k);
+    }
+  return {};
+}
+
 static void HookHost(const char *version, int i, void *detour) {
   vr::EVRInitError err = vr::VRInitError_None;
   void *host = vr::VRDriverContext()->GetGenericInterface(version, &err);
@@ -241,6 +260,13 @@ static void HookHost(const char *version, int i, void *detour) {
   void *fn = (*(void ***)host)[1];
   for (int j = 0; j < 2; j++)
     if (g_target[j] == fn) { Log(Fmt("%s shares the hooked function", version)); return; }
+  // _005's slot 1 is a stub shared with IVRDriverInput_004::UpdateBooleanComponent: hooked, it eats button clicks,
+  // and its poses reach the _006 hook anyway
+  std::string sharer = strcmp(version, "IVRServerDriverHost_006") ? SharedWith(fn, version) : std::string();
+  if (!sharer.empty()) {
+    Log(Fmt("%s::TrackedDevicePoseUpdated is the code of %s: not hooked", version, sharer.c_str()));
+    return;
+  }
   if (MH_CreateHook(fn, detour, (void **)&g_orig[i]) != MH_OK || MH_EnableHook(fn) != MH_OK) {
     Log(Fmt("hooking %s failed", version));
     return;
@@ -299,7 +325,7 @@ static std::string GetStr(vr::PropertyContainerHandle_t c, vr::ETrackedDevicePro
 static std::string StreamerName(const std::string &driver) {
   static const char *const names[][2] = {{"oculus_virtualdesktop", "Virtual Desktop"}, {"oculus", "Quest Link"},
                                          {"creolecast", "CreoleCast"}, {"vrlink", "Steam Link"},
-                                         {"alvr_server", "ALVR"}};
+                                         {"alvr_server", "ALVR"}, {"pico", "Pico Connect"}};
   for (auto &n : names)
     if (driver == n[0]) return n[1];
   return driver;
@@ -340,6 +366,7 @@ class Provider : public vr::IServerTrackedDeviceProvider {
     link_ = std::make_unique<HeadsetLink>(
         g_sync.get(), [](const std::string &s) { Log(s); },
         [](double t, const std::string &s) { if (g_sync) g_sync->Rec(t, "%s", s.c_str()); });
+    g_sync->SetReaderReset([this] { if (link_) link_->ResetReader(); });
     link_->SetMemory(dir_ + "\\headset.txt");
     ReadSettings();
     if (MH_Initialize() != MH_OK) { Log("MH_Initialize failed"); return vr::VRInitError_None; }
@@ -429,13 +456,13 @@ class Provider : public vr::IServerTrackedDeviceProvider {
           hmd_system_ = StreamerName(sys);
           g_sync->SetStreamer(sys);
           Log(Fmt("HMD %u: %s via %s%s", i, hmd_model_.c_str(), hmd_system_.c_str(), !family.empty() || !any_hmd_ ? "" :
-                  " - not named a Quest Pro, 3, 3S or Steam Frame, used because anyHmd is set"));
+                  " - not named a Quest Pro, 3, 3S, Steam Frame or Pico 4, used because anyHmd is set"));
           continue;
         }
         std::lock_guard<std::mutex> g(hmd_m_);
         hmd_model_ = model.empty() ? "headset" : model;
         hmd_system_ = StreamerName(sys);
-        Log(Fmt("HMD %u: %s via %s isn't a Quest Pro, 3, 3S or Steam Frame: idle", i, hmd_model_.c_str(),
+        Log(Fmt("HMD %u: %s via %s isn't a Quest Pro, 3, 3S, Steam Frame or Pico 4: idle", i, hmd_model_.c_str(),
                 hmd_system_.c_str()));
       }
       g_kind[i] = kOther;
@@ -527,6 +554,15 @@ class Provider : public vr::IServerTrackedDeviceProvider {
     g_rel->SetEnabled(steady_);
     bool rec = s->GetBool(kSection, "record", &e);
     SetRecording(e == vr::VRSettingsError_None && rec);
+    bool ar = s->GetBool(kSection, "autoReset", &e);  // a Pico 4's camera reader started afresh when it looks wrong
+    g_sync->SetAutoReset(e != vr::VRSettingsError_None || ar);
+    // the Pico 4's head <- IMU transform (sync.h PicoHead): read when its calibration comes in
+    float pitch = s->GetFloat(kSection, "picoPitch", &e);
+    g_pico_head.pitch_deg = e == vr::VRSettingsError_None ? pitch : 0.0;
+    float depth = s->GetFloat(kSection, "picoEyeDepth", &e);
+    g_pico_head.eye_depth = e == vr::VRSettingsError_None ? depth : 0.06;
+    bool flip = s->GetBool(kSection, "picoFlip", &e);
+    g_pico_head.flip = e == vr::VRSettingsError_None && flip;
   }
 
   void SetRecording(bool on) {
