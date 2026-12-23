@@ -2,7 +2,7 @@
 
 What LighthouseSync changed, newest first. The first two numbers of a version are the QuestLHSync version it's built on, so 1.28.3 is QuestLHSync 1.28 with LighthouseSync's own changes. QuestLHSync's changes are in [its releases](https://github.com/CreoleVR/QuestLHSync/releases).
 
-## 1.28.5 (2026-12-22)
+## 1.28.5 (2026-12-23)
 
 - **More headsets.** Rooted Pico 4, 4 Pro and 4 Enterprise, Quest 1 and Quest 2, and the Pico 4 Ultra and the Galaxy XR with a headset part from somebody else. [Which ones, and how well they're tested](docs/headsets.md).
 - **Two Quest Pro problems fixed.** With newer headset software it could find no base stations, and with ALVR the Touch Pro controllers lost their button clicks.
