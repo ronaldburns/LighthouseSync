@@ -22,7 +22,7 @@ automatic updates.
 **[Questions](#questions)** ·
 **[Guide](../docs/guide.md)** ·
 **[Troubleshooting](../docs/troubleshooting.md)** ·
-**[What's new in 1.28.5](../docs/releases/1.28.5.md)**
+**[What's new in 1.28.6](../docs/releases/1.28.6.md)**
 
 ## What it does
 
@@ -86,13 +86,13 @@ Compared with QuestLHSync 1.28:
 | **[OpenHouse](#openhouse)** | Dedicated support is in an [open pull request](https://github.com/CreoleVR/QuestLHSync/pull/83) | Works with it or with SteamVR's own driver |
 | **Settings** | Edited in SteamVR's settings file | Changed in the dashboard |
 | **On the Steam Frame** | No page | [A page of its own](../docs/guide.md#the-steam-frames-page) in the headset's SteamVR dashboard |
-| **Installing** | An installer for each device, or by hand | One line for the PC, one for the Steam Frame |
+| **Installing** | An installer for each device, or by hand | One line for the PC, and an app or one line for the Steam Frame |
 | **Updating** | The PC's installer offers new versions, and each headset is updated by hand | The PC's dashboard, the Steam Frame by itself, and Magisk on a Quest |
 
 ### Measured, not guessed
 
 Changes to the tracking are tested on recordings from a real Steam Frame, with a tracker
-fixed to the headset to show where it really was. [107 tests](../tests/README.md) in simulated
+fixed to the headset to show where it really was. [108 tests](../tests/README.md) in simulated
 rooms run before every release, and you can run them too.
 
 | | |
@@ -157,8 +157,10 @@ You need:
 irm https://github.com/ronaldburns/LighthouseSync/releases/latest/download/install.ps1 | iex
 ```
 
-**2. Steam Frame:** run this in a terminal in desktop mode, or over ssh. SteamVR on the headset
-restarts once.
+**2. Steam Frame:** in desktop mode, download the
+[installer app](https://github.com/ronaldburns/LighthouseSync/releases/latest/download/LighthouseSync-frame-installer.flatpak),
+open it with Discover, start it and press **Install**. Or run this in a terminal or over ssh, which
+[downloads less](../docs/guide.md#steam-frame). SteamVR on the headset restarts once.
 
 ```sh
 curl -fsSL https://github.com/ronaldburns/LighthouseSync/releases/latest/download/install-frame.sh | bash
@@ -219,7 +221,7 @@ itself.
 | [Report a problem or an idea](https://github.com/ronaldburns/LighthouseSync/issues/new/choose) | When troubleshooting didn't help, or something is missing |
 | [OpenHouse](../docs/openhouse.md) | Several trackers on one dongle, and mixed base stations |
 | [How it works](../docs/how-it-works.md) | The method, the measurements and the limits |
-| [Release notes](../docs/releases/1.28.5.md) and [changelog](../CHANGELOG.md) | What changed in each version |
+| [Release notes](../docs/releases/1.28.6.md) and [changelog](../CHANGELOG.md) | What changed in each version |
 | [Security and privacy](SECURITY.md) | What it sends, who can connect, and checking downloads |
 | [Contributing](CONTRIBUTING.md) and [development](../docs/development.md) | Building it, how releases are made, and making your own fork |
 

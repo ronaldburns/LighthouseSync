@@ -75,6 +75,12 @@ jobs:
           name: release
           path: release
 
+      - name: Download the Steam Frame's installer app
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: frame-installer
+          path: release
+
       # The notes are also the Quest module's changelog in Magisk, so SHA256SUMS is written again after
       - name: Write the release notes
         run: |

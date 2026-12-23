@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>@APP_ID@</id>
+  <name>LighthouseSync Installer</name>
+  <summary>Install LighthouseSync on a Steam Frame</summary>
+  <developer id="io.github.@OWNER_ID@">
+    <name>@OWNER@</name>
+  </developer>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <description>
+    <p>
+      LighthouseSync lines up Vive trackers and Index controllers with your headset in SteamVR. This app puts the headset's
+      part of it on a Steam Frame, updates it or removes it. No password is needed.
+    </p>
+    <p>Your PC needs LighthouseSync too. The guide says how to install it there.</p>
+  </description>
+  <launchable type="desktop-id">@APP_ID@.desktop</launchable>
+  <url type="homepage">https://github.com/@REPO@</url>
+  <url type="bugtracker">https://github.com/@REPO@/issues</url>
+  <url type="help">https://github.com/@REPO@/blob/master/docs/guide.md</url>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>

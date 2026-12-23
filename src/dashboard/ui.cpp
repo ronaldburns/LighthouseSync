@@ -1590,8 +1590,8 @@ void PageUpdates(Model &m, View &v, Actions &a) {
     Wrapped("This headset's part comes from another project, which has its updates.", col::dim, kBody);
   } else if (!magisk) {
     Gap(6);
-    Wrapped(frame ? "On the Steam Frame, open a terminal in desktop mode and run this:"
-                  : "On a Steam Frame, open a terminal in desktop mode and run this:",
+    Wrapped(frame ? "On the Steam Frame, use the installer app from the release page, or run this in a terminal in desktop mode:"
+                  : "On a Steam Frame, use the installer app from the release page, or run this in a terminal in desktop mode:",
             col::dim, kBody);
     Gap(2);
     CodeLine(F("curl -fsSL https://github.com/%s/releases/latest/download/install-frame.sh | bash", m.prefs.repo.c_str()), a);

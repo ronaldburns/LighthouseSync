@@ -17,6 +17,52 @@ permissions:
   contents: read
 
 jobs:
+  # The Steam Frame's installer app. It's a Flatpak, which only Linux can build
+  frame-installer:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    env:
+      LHS_VERSION: ${{ inputs.version }}
+      LHS_REPO: ${{ inputs.version && github.repository || '' }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - name: Get Flatpak
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends flatpak appstream-compose xvfb xauth dbus-user-session
+
+      - name: Build the installer app
+        run: python3 lhs/frame-installer/build.py
+
+      # Not for a release: this installs the release before it, and if that one were broken, its fix couldn't get out
+      - name: Use the installer app
+        if: inputs.version == ''
+        run: |
+          sudo loginctl enable-linger "$USER"
+          export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
+          python3 tests/frame_installer_app.py out/LighthouseSync-frame-installer.flatpak build/frame-installer/pictures
+
+      - name: Upload the installer app
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: frame-installer
+          path: out/LighthouseSync-frame-installer.flatpak
+          if-no-files-found: error
+
+      - name: Upload pictures of the installer app
+        if: always() && inputs.version == ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: frame-installer-pictures
+          path: build/frame-installer/pictures/
+          if-no-files-found: ignore
+
   build:
     # build.bat needs Visual Studio, and magisk/build_module.py the NDK's Windows clang
     runs-on: windows-latest
