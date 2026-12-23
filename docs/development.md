@@ -16,7 +16,7 @@
 | `src/headset`, `magisk`, `pico`, `frame` | The headset part, and what's special about a Quest, a Pico 4 and a Steam Frame. The Quest and the Pico share `magisk/src/lhsight.*` |
 | `src/panel`, `lhs/panel` | The Steam Frame's own page |
 | `src/common` | What the parts share, like the status in shared memory |
-| `lhs` | LighthouseSync's installers, packaging and release notes |
+| `lhs` | LighthouseSync's installers, packaging and release notes. `lhs/frame-installer` is the Steam Frame's installer app |
 | `tests` | The tests, and [what they cover](../tests/README.md) |
 | `third_party` | Libraries, with their licenses |
 
@@ -33,6 +33,7 @@ Python 3. Its commands work here too, plus:
 python lhs\stamp.py v1.26.3 [owner/name]    stamp a version into the builds; --clear for a local build again
 python pico\build_module.py                  the Pico 4's Magisk module, into out\ (Zig, as frame\build.py)
 python lhs\build_panel.py                   the Steam Frame's page, into build\panel\ (Zig, as frame\build.py)
+python3 lhs/frame-installer/build.py        the Steam Frame's installer app, into out/ (on Linux, with flatpak)
 python lhs\package.py v1.26.3 owner/name    the release files, into out\lhs-release\
 python lhs\make_icon.py                     lhs\icon.ico from the dashboard's own drawing
 ```
@@ -85,7 +86,7 @@ a picture of every dashboard page. If a test fails, what the tests printed is th
   together, and running it shows how they'll look:
 
   ```sh
-  VERSION=1.28.6 bash lhs/release_notes.sh
+  VERSION=1.28.7 bash lhs/release_notes.sh
   ```
 
   Start a page with a short `## TLDR` and put the rest under `## In detail`. The dashboard shows only the TLDR. Write each
@@ -94,7 +95,8 @@ a picture of every dashboard page. If a test fails, what the tests printed is th
   **Create a merge commit**, so the next sync doesn't conflict with rewritten commits. The pull request follows
   QuestLHSync's branch, so read what's in it when you merge.
 - **What can reach a release:** only commits on `master`. A pull request's build gets a read-only token and no secrets.
-  The builds restore no caches, and what they download (Zig and Frida) is checked against a hash in this repository. Every
+  The builds restore no caches, and what they download (Zig and Frida) is checked against a hash in this repository. The Steam
+  Frame's installer app is built with Ubuntu's own packages, and only has files from this repository in it. Every
   action is pinned to a commit.
 
 ## Making your own fork

@@ -22,7 +22,8 @@ OUT = ROOT / "build" / "tests"
 EXE = OUT / "lhs_tests.exe"
 TIMEOUT = 300  # s, for one test
 # tests that aren't in lhs_tests.exe
-SCRIPTS = {"reader/buffers": ["node", str(ROOT / "tests" / "reader_buffers.js")]}
+SCRIPTS = {"reader/buffers": ["node", str(ROOT / "tests" / "reader_buffers.js")],
+           "installer/steam-frame": [sys.executable, str(ROOT / "tests" / "frame_installer_test.py")]}
 LOW = subprocess.BELOW_NORMAL_PRIORITY_CLASS  # so a PC that's in use stays usable
 
 
@@ -99,10 +100,11 @@ def main():
     if not build():
         return 1
     names = subprocess.run([str(EXE), "--list"], capture_output=True, text=True, check=True).stdout.split()
-    if shutil.which("node"):
-        names += SCRIPTS
-    else:
-        print("Node.js isn't installed, so these are left out: " + ", ".join(SCRIPTS))
+    for name, command in SCRIPTS.items():
+        if shutil.which(command[0]):
+            names.append(name)
+        else:
+            print(f"{command[0]} isn't installed, so {name} is left out")
     names = [n for n in names if not args.names or any(part in n for part in args.names)]
     if args.list or not names:
         print("\n".join(names) or "no test has a name like that")

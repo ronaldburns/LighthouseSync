@@ -2,6 +2,12 @@
 
 What LighthouseSync changed, newest first. The first two numbers of a version are the QuestLHSync version it's built on, so 1.28.3 is QuestLHSync 1.28 with LighthouseSync's own changes. QuestLHSync's changes are in [its releases](https://github.com/CreoleVR/QuestLHSync/releases).
 
+## 1.28.6 (2026-12-23)
+
+- **An installer app for the Steam Frame.** Download it on the headset, open it and press Install. It also updates LighthouseSync and removes it. The one-line command still works.
+
+Everything in detail: [release notes for 1.28.6](docs/releases/1.28.6.md).
+
 ## 1.28.5 (2026-12-23)
 
 - **More headsets.** Rooted Pico 4, 4 Pro and 4 Enterprise, Quest 1 and Quest 2, and the Pico 4 Ultra and the Galaxy XR with a headset part from somebody else. [Which ones, and how well they're tested](docs/headsets.md).

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=LighthouseSync Installer
+Comment=Install LighthouseSync on this Steam Frame, update it or remove it
+Exec=lighthousesync-installer
+Icon=@APP_ID@
+Terminal=false
+Categories=Utility;
+Keywords=SteamVR;Lighthouse;VR;Trackers;

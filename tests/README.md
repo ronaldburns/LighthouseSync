@@ -25,6 +25,7 @@ it, what its cameras see, and a stand-in for SteamVR.
 | `driver/` | The driver with SteamVR's lighthouse driver and with OpenHouse, with 2.0 and mixed base stations: what it tells the dashboard about each light spot, and that OpenHouse's room is only used once it's settled |
 | `headsets/` | Every headset's name, however it's spelled, and its calibration: where its cameras are, where they look, and through which lens |
 | `reader/` | The program that finds bright spots on a Quest or a Pico 4, on made-up pictures: that it finds each one, tells long exposures from short ones, and finds the cameras' memory |
+| `installer/` | The Steam Frame's installer app: what it says, what it runs, and that it runs nothing that doesn't match its checksum |
 | `poses/` | The whole driver as SteamVR loads it, in real time: where a tracker ends up when SteamVR turns its space or the headset jumps, and that a headset tracked by base stations is left alone |
 | `recording/` | A session is recorded, then replayed, and gives the right alignment |
 | `devices/` | What OpenHouse says about its dongles and trackers, and which USB devices are lighthouse dongles |
@@ -38,6 +39,8 @@ wrong one, and can stay wrong for minutes. The `tilted-too-far` tests show it.
 
 - The connection to a real headset, and most of what runs on it. A Steam Frame's camera reader isn't tested at all
 - Real cameras, base stations, trackers and dongles
+- Discover, and a real Steam Frame's desktop. `frame_installer_app.py` does use the whole installer app on GitHub's arm64 Linux,
+  on every pull request, with a stand-in for the headset's SteamVR
 - How the dashboard looks. The Build workflow keeps pictures of its pages, but nobody compares them automatically
 - Installing and updating
 

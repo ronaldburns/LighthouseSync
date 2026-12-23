@@ -6,7 +6,7 @@
 - [OpenHouse](openhouse.md): several trackers on one dongle, and 1.0 and 2.0 base stations together
 - [How it works](how-it-works.md): the method, the measurements and the limits
 - [Development](development.md): building, releases, and making your own fork
-- Release notes for [1.28.5](releases/1.28.5.md), [1.28.4](releases/1.28.4.md) and [1.28.3](releases/1.28.3.md), and the [changelog](../CHANGELOG.md) for every version
+- Release notes for [1.28.6](releases/1.28.6.md), [1.28.5](releases/1.28.5.md), [1.28.4](releases/1.28.4.md) and [1.28.3](releases/1.28.3.md), and the [changelog](../CHANGELOG.md) for every version
 - [Security and privacy](../.github/SECURITY.md)
 - [Contributing](../.github/CONTRIBUTING.md)
 - [Report a problem or an idea](https://github.com/ronaldburns/LighthouseSync/issues/new/choose)

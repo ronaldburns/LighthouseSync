@@ -37,7 +37,19 @@ open, and the new version loads the next time it starts. Only if SteamVR's
 
 ### Steam Frame
 
-Run this in a terminal in desktop mode, or over ssh:
+**With the installer app:**
+
+1. In desktop mode on the headset, download
+   [LighthouseSync-frame-installer.flatpak](https://github.com/ronaldburns/LighthouseSync/releases/latest/download/LighthouseSync-frame-installer.flatpak).
+2. Open the file. Discover shows it, and installs it like any other app. The first time that downloads about 435 MB,
+   because the app needs a shared package from Flathub.
+3. Start **LighthouseSync Installer** and press **Install**. SteamVR on the headset restarts once.
+
+You can remove the app after that. LighthouseSync stays, and keeps itself up to date.
+
+![The installer app, before installing](lighthousesync/frame-installer.png)
+
+**Or with one line,** in a terminal in desktop mode or over ssh. It does the same, without the big download:
 
 ```sh
 curl -fsSL https://github.com/ronaldburns/LighthouseSync/releases/latest/download/install-frame.sh | bash
@@ -193,7 +205,7 @@ Each copy of LighthouseSync gets its updates from the repository that built it. 
 - **PC:** type its name into **Update source** on the Updates page, as `owner/name`. The dashboard then
   offers that repository's latest release, even if its version number is lower than yours. A button there
   takes you back.
-- **Steam Frame:** run the install command from the other repository. The Updates page has it ready to copy
+- **Steam Frame:** run the install command or the installer app from the other repository. The Updates page has it ready to copy
   when the PC and the headset follow different ones. The PC can't change it, so nobody else on your network
   can either.
 - **Quest or Pico 4:** install the Magisk module from the other repository's release.
@@ -209,7 +221,7 @@ but it can't tell whether it's safe, so follow only people you trust.
   & ([scriptblock]::Create((irm https://github.com/ronaldburns/LighthouseSync/releases/latest/download/install.ps1))) -Uninstall
   ```
 
-- **Steam Frame:**
+- **Steam Frame:** press **Remove** in the installer app, or run this:
 
   ```sh
   curl -fsSL https://github.com/ronaldburns/LighthouseSync/releases/latest/download/install-frame.sh | bash -s -- --uninstall
