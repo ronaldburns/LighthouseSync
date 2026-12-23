@@ -137,8 +137,9 @@ def inside(pictures):
     w.button.set_label("Install")
     w.pressed()
     check(wait(lambda: not w.busy, 60) and title() == "It couldn't be installed", f"a release that isn't there: \"{title()}\", {w.text_label.get_label()}")
-    check(w.details.get_expanded() and "Not Found" in log(), "...with the details open")
     picture("failed")
+    s = w.scrolled
+    check(w.details.get_expanded() and "Not Found" in log() and s.get_page_size() > 100 and s.get_value() > s.get_upper() - s.get_page_size() - 2, "...with the details open, at the newest line")
     machine.run("sh", "-c", "mkdir -p $HOME/away && sudo mv /opt/steamvr /opt/steamvr-away")
     w.look()
     check(wait(lambda: title() == "This isn't a Steam Frame", 30) and not w.button.get_visible(), "somewhere else: it says that, and has no button")

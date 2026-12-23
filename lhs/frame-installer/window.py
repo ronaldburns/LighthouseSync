@@ -34,7 +34,11 @@ class Window(Adw.ApplicationWindow):
                                 top_margin=12, bottom_margin=12, left_margin=12, right_margin=12)
         self.log.update_property([Gtk.AccessibleProperty.LABEL], ["What the installer did"])
         self.details = Adw.ExpanderRow(title="Details", visible=False)
-        self.details.add_row(Gtk.ScrolledWindow(child=self.log, min_content_height=180))
+        scroller = Gtk.ScrolledWindow(child=self.log, min_content_height=180)
+        self.details.add_row(scroller)
+        # to the newest line, whenever there's a new one or it's opened
+        self.scrolled = scroller.get_vadjustment()
+        self.scrolled.connect("changed", lambda s: s.set_value(s.get_upper() - s.get_page_size()))
         self.pc = Adw.ActionRow(title="On the PC", subtitle="LighthouseSync has to be there too, with SteamVR",
                                 activatable=True)
         self.pc.add_suffix(Gtk.Image(icon_name="adw-external-link-symbolic"))
@@ -76,13 +80,7 @@ class Window(Adw.ApplicationWindow):
             text = self.log.get_buffer()
             text.insert(text.get_end_iter(), line + "\n")
             self.details.set_visible(True)
-            self.show_newest()
         self.later(add)
-
-    def show_newest(self):
-        text = self.log.get_buffer()
-        text.place_cursor(text.get_end_iter())
-        self.log.scroll_mark_onscreen(text.get_insert())
 
     @staticmethod
     def later(what, *arguments):
@@ -152,7 +150,6 @@ class Window(Adw.ApplicationWindow):
             v = headset.view(self.status, self.tag, self.problem)
             if problem:
                 self.details.set_expanded(True)
-                self.later(self.show_newest)
                 self.show_view(headset.View(failed, problem[:1].upper() + problem[1:].rstrip(".") + ".", "Try again", remove=v.remove))
             else:
                 self.show_view(headset.View(done, then, remove=v.remove))
