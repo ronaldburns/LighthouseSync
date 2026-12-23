@@ -11,7 +11,7 @@ happens when a base station, the headset's tracking or the light in the room cha
 
 ## The problem
 
-A Steam Frame or a Quest works out where it is with its own cameras. Vive trackers and Index controllers do it with
+A Steam Frame, a Quest or a Pico works out where it is with its own cameras. Vive trackers and Index controllers do it with
 SteamVR's base stations. Both work well, but each has its own idea of where your room is and which way it faces, and
 the headset's drifts a little over time. Without something that connects the two, your trackers end up next to your body.
 

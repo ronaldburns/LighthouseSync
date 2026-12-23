@@ -34,7 +34,9 @@ rem pose_test.cpp has driver_main.cpp in it
 :tests
 cl %FLAGS% /c /utf-8 /std:c++17 %ISOLATE% /I%OVR%\headers /I%MH%\include /Fo%OUT%\tests\ ^
   tests\support\main.cpp tests\support\room.cpp tests\alignment_test.cpp tests\driver_test.cpp tests\pose_test.cpp ^
-  tests\recording_test.cpp || exit /b 1
+  tests\recording_test.cpp tests\headset_test.cpp tests\reader_test.cpp || exit /b 1
+rem the headset's code, in C. Its variables shadow each other here and there
+cl %FLAGS% /wd4267 /wd4244 /c /Fo%OUT%\tests\ tests\support\reader.c || exit /b 1
 exit /b 0
 :link
 cl %FLAGS% /std:c++17 /Fo%OUT%\link\ src\tools\replay.cpp %OUT%\alignment\sync.obj /Fe:%OUT%\qlhs_replay.exe /link /NOLOGO || exit /b 1

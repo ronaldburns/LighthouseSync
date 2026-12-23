@@ -7,7 +7,7 @@ python tests\run.py --list           their names
 python tests\run.py -v poses         with everything they print
 ```
 
-You need Visual Studio 2022 with C++ and Python 3, nothing else. No headset, base stations or SteamVR are needed. If
+You need Visual Studio 2022 with C++, Python 3 and Node.js. No headset, base stations or SteamVR are needed. If
 SteamVR, OpenHouse and the dashboard are running, they can stay on: the tests don't touch them.
 
 What each test printed is in `build\tests\logs`. The Build workflow runs all of them on every pull request, and before
@@ -20,20 +20,23 @@ it, what its cameras see, and a stand-in for SteamVR.
 
 | Tests | What they check |
 | --- | --- |
-| `alignment/` | The alignment in 51 simulated rooms with lamps, reflections and controllers. It must never be wrong, must be there within a minute, and must stay |
+| `alignment/` | The alignment in 72 simulated rooms with lamps, reflections and controllers, and with each kind of headset. It must never be wrong, must be there within a minute, and must stay |
 | `level/` | The room must not tip when the headset's own tracking jumps |
 | `driver/` | The driver with SteamVR's lighthouse driver and with OpenHouse, with 2.0 and mixed base stations: what it tells the dashboard about each light spot, and that OpenHouse's room is only used once it's settled |
+| `headsets/` | Every headset's name, however it's spelled, and its calibration: where its cameras are, where they look, and through which lens |
+| `reader/` | The program that finds bright spots on a Quest or a Pico 4, on made-up pictures: that it finds each one, tells long exposures from short ones, and finds the cameras' memory |
 | `poses/` | The whole driver as SteamVR loads it, in real time: where a tracker ends up when SteamVR turns its space or the headset jumps, and that a headset tracked by base stations is left alone |
 | `recording/` | A session is recorded, then replayed, and gives the right alignment |
 | `devices/` | What OpenHouse says about its dongles and trackers, and which USB devices are lighthouse dongles |
 
 A **limit** in the output is something that's known not to work yet. It's shown each time and doesn't count as a failure.
-There's one now: if SteamVR's space is tilted by 1.5° or more against the headset's, the first alignment can be a
+There are two now. With lamps in the room, a headset other than the Steam Frame can take them for base stations for a while
+(`lamps-quest-pro`). And if SteamVR's space is tilted by 1.5° or more against the headset's, the first alignment can be a
 wrong one, and can stay wrong for minutes. The `tilted-too-far` tests show it.
 
 ## What they don't test
 
-- The connection to a real headset, and the part of LighthouseSync that runs on it
+- The connection to a real headset, and most of what runs on it. A Steam Frame's camera reader isn't tested at all
 - Real cameras, base stations, trackers and dongles
 - How the dashboard looks. The Build workflow keeps pictures of its pages, but nobody compares them automatically
 - Installing and updating

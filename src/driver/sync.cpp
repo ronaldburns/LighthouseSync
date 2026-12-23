@@ -147,12 +147,15 @@ bool Optics::Load(const std::string &json, std::string *err) {
   if (!JParse(json, root)) { if (err) *err = "calibration isn't JSON"; return false; }
   const JVal *kind = root.get("kind");
   if (kind && kind->t == JVal::Str && kind->s == "steam_frame") return LoadFrame(root, err);
-  if (kind && kind->t == JVal::Str && kind->s == "pico") return LoadPico(root, err);
+  // two headset parts call theirs "pico": lhsyncd on a rooted Pico 4 lists "cameras", PicoLHSync on a Pico 4 Ultra has
+  // Meta's layout
+  const bool pico = kind && kind->t == JVal::Str && kind->s == "pico", ultra = pico && root.get("PicoCameraCalibration");
+  if (pico && !ultra) return LoadPico(root, err);
   // A separate root key makes older PC drivers reject Galaxy XR profiles
   // instead of silently interpreting [fx,fy,cx,cy] as Meta's [f,cx,cy].
   bool gxr_sensor = kind && kind->t == JVal::Str && kind->s == "galaxy_xr_sensor";
   bool gxr = gxr_sensor || (kind && kind->t == JVal::Str && kind->s == "galaxy_xr");
-  const JVal *cams = root.get(gxr ? "GxrCameraCalibration" : "CameraCalibration");
+  const JVal *cams = root.get(ultra ? "PicoCameraCalibration" : gxr ? "GxrCameraCalibration" : "CameraCalibration");
   if (!cams || cams->t != JVal::Arr) { if (err) *err = "no CameraCalibration"; return false; }
   CamCal out[kMaxCam];
   int n = 0;
@@ -193,10 +196,11 @@ bool Optics::Load(const std::string &json, std::string *err) {
     n++;
   }
   if (!n) { if (err) *err = "no tracking camera calibration"; return false; }
+  if (ultra) FromPicoUltra(out);
   for (int i = 0; i < kMaxCam; i++) cams_[i] = out[i];
   const JVal *dev = root.get("Device"), *type = dev ? dev->get("DeviceType") : nullptr;
   device_ = type && type->t == JVal::Str ? type->s : "";
-  headset_ = gxr ? kGalaxyXR : kQuest;
+  headset_ = ultra ? kPicoUltra : gxr ? kGalaxyXR : kQuest;
   exact_time_ = gxr_sensor;  // Backend converted QVR sensor BOOTTIME to daemon MONOTONIC.
   return true;
 }
@@ -274,6 +278,23 @@ bool Optics::LoadFrame(const JVal &root, std::string *err) {
   headset_ = kFrame;
   exact_time_ = true;
   return true;
+}
+
+// PicoLHSync (github.com/orzkwsk/QuestLHSync-Pico4Ultra) sends the cameras against the headset's IMU (x up, y left, z
+// back), with fixed offsets in place and size that its own driver takes off again. The numbers are that driver's
+void Optics::FromPicoUltra(CamCal *cams) const {
+  constexpr M3 head_from_imu{{{0, -1, 0}, {1, 0, 0}, {0, 0, 1}}};
+  constexpr V3 offset{-0.02, 0.05, 0.04};
+  constexpr double kScale = 1 - 0.0058;
+  for (int i = 0; i < kMaxCam; i++) {
+    CamCal &c = cams[i];
+    if (!c.valid) continue;
+    c.R = head_from_imu * c.R;
+    c.t = head_from_imu * (c.t - offset);
+    c.f /= kScale;
+    c.fy /= kScale;
+    c.cy -= 1;
+  }
 }
 
 // The Pico 4's lhsyncd sends {"kind": "pico", "device": ..., "cameras": [{"id", "w", "h", "intrinsics": [xi, fu, fv,

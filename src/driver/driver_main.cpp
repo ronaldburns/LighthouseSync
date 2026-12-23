@@ -26,6 +26,7 @@
 #include <thread>
 #include <vector>
 
+#include "../common/lhs_fork.h"
 #include "../common/qlhs_status.h"
 #include "MinHook.h"
 #include "gravity.h"
@@ -437,9 +438,8 @@ class Provider : public vr::IServerTrackedDeviceProvider {
         // actual driver name tells them apart ("oculus_virtualdesktop")
         std::string actual = GetStr(c, vr::Prop_ActualTrackingSystemName_String);
         if (!actual.empty()) sys = actual;
+        if (family.empty() && sys == "pico") family = "Pico 4";  // Pico Connect streams nothing else
         // Steam Link exposes the Galaxy XR as a generic HMD on some versions. Search for a Galaxy XR daemon.
-        // Pico Connect only streams Picos
-        if (family.empty() && sys == "pico") family = "Pico 4";
         bool generic_link = family.empty() && sys == "vrlink" && render == "generic_hmd" && serial == "GENERICHMD1";
         if (generic_link) family = "Galaxy XR";
         // Virtual Desktop names every headset newer than the Quest Pro "Meta Quest 3", ALVR the one it emulates (a
@@ -470,7 +470,7 @@ class Provider : public vr::IServerTrackedDeviceProvider {
         std::lock_guard<std::mutex> g(hmd_m_);
         hmd_model_ = model.empty() ? "headset" : model;
         hmd_system_ = StreamerName(sys);
-        Log(Fmt("HMD %u: %s via %s isn't a headset LighthouseSync knows (" QLHS_HEADSETS "): idle", i, hmd_model_.c_str(),
+        Log(Fmt("HMD %u: %s via %s isn't " QLHS_HEADSETS ": idle", i, hmd_model_.c_str(),
                 hmd_system_.c_str()));
       }
       g_kind[i] = kOther;

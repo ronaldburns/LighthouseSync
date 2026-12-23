@@ -1,7 +1,8 @@
 # QuestLHSync install: lhsight reads the tracking cameras of a Pico 4
 DEV=$(getprop ro.product.device)
 case "$DEV" in
-  PICOA8110) ui_print "- Pico 4 ($DEV)" ;;
+  PICOA8110) ui_print "- Pico 4, 4 Pro or 4 Enterprise ($DEV)" ;;
+  *A9210*) ui_print "! this is a Pico 4 Ultra ($DEV): use PicoLHSync on it instead (see LighthouseSync's guide)" ;;
   *) ui_print "! this is $DEV, not a Pico 4 (PICOA8110): lhsight may not find its cameras" ;;
 esac
 [ -f /mnt/vendor/persist/pvr/mav0/cam0/sensor.yaml ] || ui_print "! no camera calibration in /mnt/vendor/persist/pvr/mav0"

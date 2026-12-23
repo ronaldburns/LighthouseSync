@@ -13,7 +13,7 @@
 | --- | --- |
 | `src/driver` | The SteamVR driver. `sync.cpp` is the alignment, `lhs_driver.cpp` most of what only LighthouseSync has |
 | `src/dashboard` | The dashboard. `ui.cpp` draws every page |
-| `src/headset`, `magisk`, `frame` | The headset part, and what's special about a Quest and a Steam Frame |
+| `src/headset`, `magisk`, `pico`, `frame` | The headset part, and what's special about a Quest, a Pico 4 and a Steam Frame. The Quest and the Pico share `magisk/src/lhsight.*` |
 | `src/panel`, `lhs/panel` | The Steam Frame's own page |
 | `src/common` | What the parts share, like the status in shared memory |
 | `lhs` | LighthouseSync's installers, packaging and release notes |
@@ -31,6 +31,7 @@ Python 3. Its commands work here too, plus:
 
 ```
 python lhs\stamp.py v1.26.3 [owner/name]    stamp a version into the builds; --clear for a local build again
+python pico\build_module.py                  the Pico 4's Magisk module, into out\ (Zig, as frame\build.py)
 python lhs\build_panel.py                   the Steam Frame's page, into build\panel\ (Zig, as frame\build.py)
 python lhs\package.py v1.26.3 owner/name    the release files, into out\lhs-release\
 python lhs\make_icon.py                     lhs\icon.ico from the dashboard's own drawing
@@ -48,7 +49,7 @@ The dashboard and the headset's page use [Dear ImGui](https://github.com/ocornut
 ## Testing
 
 ```
-python tests\run.py                         builds and runs all tests, in about a minute; needs only Visual Studio and Python
+python tests\run.py                         builds and runs all tests, in about a minute; needs only Visual Studio, Python and Node.js
 ```
 
 They run LighthouseSync's own code in simulated rooms, without a headset or SteamVR.

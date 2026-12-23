@@ -74,7 +74,7 @@ std::string QuestFamily(const std::string &text) {
   if (has("quest2") || has("hollywood")) return "Quest 2";
   // the Pico 4, 4 Pro and 4 Enterprise are all an A8110 ("Phoenix"), the 4 Ultra is an A9210
   if (has("pico4") || has("a8110") || has("phoenix") || has("a9210")) return "Pico 4";
-  // a bare "Quest" or "Oculus Quest", not "Oculus Quest 2"
+  // a bare "Quest" or "Oculus Quest": every other one has more in its name
   if (has("monterey") || s == "quest" || s == "oculusquest") return "Quest 1";
   if (has("galaxyxr") || s == "xrvst2ue" || s == "xrvst2" || s == "smi610") return "Galaxy XR";
   return "";

@@ -54,9 +54,21 @@ struct Space {
   void Turn(const M3 &by, V3 about) { R = by * R; t = by * (t - about) + about; }
 };
 
-// The camera calibration of a made-up Steam Frame: cameras 0 and 1 look down and to the sides, 2 and 3 up. The alignment
-// only uses the upper two
-std::string Calibration();
+// The headsets the driver knows. Quest 1, 2 and Pro send Meta's calibration files; a rooted Pico 4 has our own headset
+// part, and a Pico 4 Ultra and a Galaxy XR have ones from other projects
+enum Headset { kSteamFrame, kQuestPro, kQuest2, kPico4, kPico4Ultra, kGalaxyXR };
+
+// Their cameras, all made up: 0 and 1 look down and to the sides, 2 and 3 up. Of a Steam Frame's the alignment only uses
+// the upper two, and a Quest Pro only sends those
+struct Camera { V3 look, at; int w, h; };
+Camera CameraOf(Headset headset, int cam);
+// ... as the headset part sends them to the PC
+std::string Calibration(Headset headset = kSteamFrame);
+
+// How a headset takes pictures: one the reader looks for spots in every `period` s, with `others` between them that it
+// only counts. The stamp is when the reader found it, up to `lag` s late
+struct Shutter { double period, exposure, lag; int others; bool all_cameras; };
+Shutter ShutterOf(Headset headset);
 
 struct Station {
   std::string serial;
@@ -94,6 +106,7 @@ class Picture {
   // a light at `at`; false if this camera can't see it
   bool Add(V3 at, int pixels, int brightness);
   std::string Line(unsigned number, double t) const;  // t: when it was taken, by the headset's clock
+  std::string Skipped(unsigned number, double t) const;  // one the headset's reader didn't look for spots in
   V3 eye() const { return eye_; }                     // where the camera is
   V3 Look(V3 d) const { return R_ * d; }              // a direction from the camera's own axes
   int count() const { return count_; }

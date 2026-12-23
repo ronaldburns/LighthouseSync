@@ -21,6 +21,8 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "build" / "tests"
 EXE = OUT / "lhs_tests.exe"
 TIMEOUT = 300  # s, for one test
+# tests that aren't in lhs_tests.exe
+SCRIPTS = {"reader/buffers": ["node", str(ROOT / "tests" / "reader_buffers.js")]}
 LOW = subprocess.BELOW_NORMAL_PRIORITY_CLASS  # so a PC that's in use stays usable
 
 
@@ -29,7 +31,7 @@ def newest(folders):
 
 
 def build():
-    if EXE.exists() and EXE.stat().st_mtime > newest(["src", "tests", "third_party/minhook", "third_party/openvr"]):
+    if EXE.exists() and EXE.stat().st_mtime > newest(["src", "tests", "magisk/src", "third_party/minhook", "third_party/openvr"]):
         return True
     started = time.time()
     print("building ...", flush=True)
@@ -61,7 +63,7 @@ def run(name):
     folder.mkdir(parents=True)
     started = time.time()
     try:
-        r = subprocess.run([str(EXE), name, str(folder)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        r = subprocess.run(SCRIPTS.get(name) or [str(EXE), name, str(folder)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                            errors="replace", timeout=TIMEOUT, creationflags=LOW)
         code, text = r.returncode, r.stdout
     except subprocess.TimeoutExpired as e:
@@ -97,6 +99,10 @@ def main():
     if not build():
         return 1
     names = subprocess.run([str(EXE), "--list"], capture_output=True, text=True, check=True).stdout.split()
+    if shutil.which("node"):
+        names += SCRIPTS
+    else:
+        print("Node.js isn't installed, so these are left out: " + ", ".join(SCRIPTS))
     names = [n for n in names if not args.names or any(part in n for part in args.names)]
     if args.list or not names:
         print("\n".join(names) or "no test has a name like that")

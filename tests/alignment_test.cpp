@@ -30,6 +30,7 @@ struct Setup {
   bool bright = false;      // most flashes at full brightness, not a few
   bool tracker = false;     // one's worn, on a foot. Only this tells a square room's four ways round apart
   int channel[4] = {9, 13, 6, 7};
+  room::Headset headset = room::kSteamFrame;
 };
 
 constexpr double kStart = 1000;
@@ -40,8 +41,10 @@ class Simulation {
   Simulation(const Setup &setup, unsigned seed)
       : setup_(setup), random_(seed), sync_(Config(), [this](const std::string &s) { test::Note("%6.1f s  %s", now_ - kStart, s.c_str()); }) {
     std::string error;
-    ready_ = Check(sync_.SetCalibration(room::Calibration(), &error), "the calibration loads %s", error.c_str());
-    optics_.Load(room::Calibration(), &error);
+    ready_ = Check(sync_.SetCalibration(room::Calibration(setup.headset), &error), "the calibration loads %s", error.c_str());
+    optics_.Load(room::Calibration(setup.headset), &error);
+    if (setup.headset != room::kSteamFrame) shutter_ = room::ShutterOf(setup.headset);
+    else shutter_.period = setup.frame, shutter_.exposure = setup.exposure;
     const V3 uneven[] = {{0, 2.2, 0}, {1.71, .88, -2.25}, {-.91, 2.07, -4.14}, {.5, .42, -4.11}},
              low[] = {{0, .7, 0}, {1.71, .88, -2.25}, {-.91, .5, -4.14}, {.5, .42, -4.11}},
              square[] = {{-2.1, 2.3, -4.1}, {2.1, 2.2, -.1}, {2.0, 2.4, -4.2}, {-2.0, 2.3, 0}};
@@ -78,12 +81,14 @@ class Simulation {
       }
       if (now_ >= next_frame_) {
         const double t = next_frame_;
-        next_frame_ += setup_.frame;
+        next_frame_ += shutter_.period / (shutter_.others + 1);
+        const bool looked_at = number_ % (shutter_.others + 1) == 0;
         const Pose head = walk_->At(t - kExpoDefault);
-        for (int cam = 0; cam < 4; cam++) {
+        for (int cam = shutter_.all_cameras ? 0 : 2; cam < 4; cam++) {
+          const double found = shutter_.lag ? t + random_(0, shutter_.lag) : t;
           room::Picture picture(optics_, cam, head, random_);
-          Fill(picture, head, t);
-          sync_.OnLine(now_, picture.Line(number_, t).c_str());
+          if (looked_at) Fill(picture, head, t);
+          sync_.OnLine(now_ + shutter_.lag, looked_at ? picture.Line(number_, found).c_str() : picture.Skipped(number_, found).c_str());
         }
         number_++;
       }
@@ -135,10 +140,10 @@ class Simulation {
   void Fill(room::Picture &picture, const Pose &head, double t) {
     const V3 eye = picture.eye();
     for (const Station &s : stations_) {
-      if (s.Lit(eye, t, setup_.exposure) && random_.Chance(.9))
+      if (s.Lit(eye, t, shutter_.exposure) && random_.Chance(.9))
         picture.Add(s.p, 5, random_.Chance(setup_.bright ? .85 : .05) ? 255 : (int)random_(60, 220));
       // the laser off a glossy floor
-      if (setup_.clutter && s.Lit({eye.x, -eye.y, eye.z}, t, setup_.exposure) && random_.Chance(.4))
+      if (setup_.clutter && s.Lit({eye.x, -eye.y, eye.z}, t, shutter_.exposure) && random_.Chance(.4))
         picture.Add({s.p.x, -s.p.y, s.p.z}, 4, 255);
     }
     if (!setup_.clutter) return;
@@ -157,6 +162,7 @@ class Simulation {
   }
 
   const Setup setup_;
+  room::Shutter shutter_{0, 0, 0, 0, true};
   room::Random random_;
   Sync sync_;
   Optics optics_;
@@ -182,6 +188,14 @@ const Setup kSetups[] = {
     {"tilted", 6, kUneven, 1, 1 / 30., 0.001, true, false, true},
     {"tilted-corner", 6, kCorner, 1, 1 / 30., 0.001, true, false, true},
     {"tilted-too-far", 3, kUneven, 2.5, 1 / 30., 0.001, true, false, true},
+    // the other headsets. They only look at the brightest spots, and can't tell a lamp by how often it's lit
+    {"quest-pro", 3, kUneven, 0, 0, 0, false, true, true, {9, 13, 6, 7}, room::kQuestPro},
+    {"quest-2", 3, kUneven, 0, 0, 0, false, true, true, {9, 13, 6, 7}, room::kQuest2},
+    {"pico-4", 3, kUneven, 0, 0, 0, false, true, true, {9, 13, 6, 7}, room::kPico4},
+    {"pico-4-ultra", 3, kUneven, 0, 0, 0, false, true, true, {9, 13, 6, 7}, room::kPico4Ultra},
+    {"galaxy-xr", 3, kUneven, 0, 0, 0, false, true, true, {9, 13, 6, 7}, room::kGalaxyXR},
+    {"lamps-quest-pro", 3, kUneven, 0, 0, 0, true, true, true, {9, 13, 6, 7}, room::kQuestPro},
+    {"lamps-pico-4", 3, kUneven, 0, 0, 0, true, true, true, {9, 13, 6, 7}, room::kPico4},
 };
 // From 1.5 to 2 degrees off level, the first alignment can be a wrong one. That's not far from real rooms: on two recorded
 // walks the cameras read up to 2.1 (and both aligned right)
@@ -206,7 +220,9 @@ void NeverWrong(const Setup &setup, unsigned seed) {
     Check(first >= 0, "aligned after %.1f s", first);
     return;
   }
-  Check(!bad, "never wrong: a base station was %.1f cm off at most (%.1f s over %.0f cm)", worst * 100, bad * 0.05, wrong * 100);
+  if (setup.headset != room::kSteamFrame && setup.clutter)  // the lamps can win for a while
+    test::KnownLimit(!bad, "with lamps and no way to tell them by how often they're lit: wrong for %.0f s", bad * 0.05);
+  else Check(!bad, "never wrong: a base station was %.1f cm off at most (%.1f s over %.0f cm)", worst * 100, bad * 0.05, wrong * 100);
   Check(first >= 0 && first < 60, "aligned after %.1f s", first);
   Check(!lost, "stays aligned");
   Check(last >= 0 && last < 0.05, "%.1f cm off in the end", last * 100);

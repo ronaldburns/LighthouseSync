@@ -72,7 +72,7 @@ class HeadsetLink {
 
 double QpcNow();  // seconds, QueryPerformanceCounter
 
-// "Quest Pro", "Quest 3" (the 3S too), "Quest 1" or "Steam Frame" from a model name, device codename or serial,
-// whatever spells it ("Meta Quest Pro", "Oculus Quest 3", "CREOLECAST-QUEST3S", "eureka", "Deckard MP",
-// "Oculus Quest", ...); "" for anything else
+// "Quest Pro", "Quest 3" (the 3S too), "Quest 2", "Quest 1", "Pico 4" (all of them), "Galaxy XR" or "Steam Frame" from a
+// model name, device codename or serial, whatever spells it ("Meta Quest Pro", "Oculus Quest 3", "CREOLECAST-QUEST3S",
+// "eureka", "Deckard MP", "Oculus Quest", "A8110", ...); "" for anything else
 std::string QuestFamily(const std::string &text);

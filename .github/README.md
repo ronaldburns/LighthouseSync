@@ -82,6 +82,7 @@ Compared with QuestLHSync 1.28:
 | **Dongles** | Not shown | Every one plugged in, whether it's working, and which devices use it |
 | **What the cameras see** | Not shown | Each light spot, what it's taken for, and where base stations should be |
 | **Base station power** | No | Wake, standby and sleep for 2.0 base stations, by hand or with SteamVR |
+| **Headsets** | Steam Frame, Quest Pro, 3 and 3S, Galaxy XR | Those, and Quest 1 and 2, Pico 4 and Pico 4 Ultra ([details](../docs/headsets.md)) |
 | **[OpenHouse](#openhouse)** | Dedicated support is in an [open pull request](https://github.com/CreoleVR/QuestLHSync/pull/83) | Works with it or with SteamVR's own driver |
 | **Settings** | Edited in SteamVR's settings file | Changed in the dashboard |
 | **On the Steam Frame** | No page | [A page of its own](../docs/guide.md#the-steam-frames-page) in the headset's SteamVR dashboard |
@@ -91,7 +92,7 @@ Compared with QuestLHSync 1.28:
 ### Measured, not guessed
 
 Changes to the tracking are tested on recordings from a real Steam Frame, with a tracker
-fixed to the headset to show where it really was. [71 tests](../tests/README.md) in simulated
+fixed to the headset to show where it really was. [107 tests](../tests/README.md) in simulated
 rooms run before every release, and you can run them too.
 
 | | |
@@ -145,7 +146,8 @@ Where everything is in your play space, live, from above or from the front.
 
 You need:
 
-- a **Steam Frame** (no root needed), or a **Quest Pro, Quest 3 or Quest 3S** rooted with Magisk
+- a **Steam Frame** (no root needed), or a rooted **Quest** or **Pico 4**. The Pico 4 Ultra and the
+  Galaxy XR work with a headset part from somebody else. [What works and how it's tested](../docs/headsets.md)
 - **SteamVR base stations**, and at least one tracker or controller for them switched on
 - **Windows with SteamVR**, on the same network as the headset
 
@@ -162,7 +164,8 @@ restarts once.
 curl -fsSL https://github.com/ronaldburns/LighthouseSync/releases/latest/download/install-frame.sh | bash
 ```
 
-**Or a Quest:** download `LighthouseSync-quest-module-<version>.zip` from the
+**Or a Quest or Pico 4:** download `LighthouseSync-quest-module-<version>.zip` or
+`LighthouseSync-pico-module-<version>.zip` from the
 [latest release](https://github.com/ronaldburns/LighthouseSync/releases/latest), install it in
 the Magisk app (**Modules > Install from storage**) and reboot.
 
@@ -199,8 +202,9 @@ Everything else stays on your own network. See [security and privacy](SECURITY.m
 same picture for both upper tracking cameras. LighthouseSync notices and says so on the
 Overview page. See [troubleshooting](../docs/troubleshooting.md#color-cameras-on-a-steam-frame).
 
-**What about a Galaxy XR?** QuestLHSync supports it with a headset module by
-[stearnsbq](https://github.com/stearnsbq). It hasn't been tried with LighthouseSync.
+**Does it work with my headset?** See [Headsets](../docs/headsets.md). It covers the Steam Frame, every
+Quest, the Pico 4 and the Galaxy XR. So far, only the Steam Frame has been tried with LighthouseSync
+itself.
 
 **Can I follow somebody's fork?** Yes, from the Updates page. See
 [following somebody's fork](../docs/guide.md#following-somebodys-fork).
@@ -210,6 +214,7 @@ Overview page. See [troubleshooting](../docs/troubleshooting.md#color-cameras-on
 | | |
 | --- | --- |
 | [Guide](../docs/guide.md) | Installing, every page, settings, updates, uninstalling |
+| [Headsets](../docs/headsets.md) | Which ones work, how to install each, and how well it's tested |
 | [Troubleshooting](../docs/troubleshooting.md) | What each status means, and what to do about it |
 | [Report a problem or an idea](https://github.com/ronaldburns/LighthouseSync/issues/new/choose) | When troubleshooting didn't help, or something is missing |
 | [OpenHouse](../docs/openhouse.md) | Several trackers on one dongle, and mixed base stations |
@@ -227,10 +232,14 @@ license texts in its `licenses` folder.
 
 Thanks to [CreoleVR](https://github.com/CreoleVR) for QuestLHSync,
 [NotZoeyDev](https://github.com/NotZoeyDev) for its Steam Frame support,
-[YusufOzmen01](https://github.com/YusufOzmen01) for OpenHouse and its support here, and
+[YusufOzmen01](https://github.com/YusufOzmen01) for OpenHouse and its support here,
+[UbootVRC](https://github.com/UbootVRC), [SkyeCA](https://github.com/SkyeCA),
+[Ryan6-VRC](https://github.com/Ryan6-VRC), [booinspace](https://github.com/booinspace),
+[orzkwsk](https://github.com/orzkwsk) and [stearnsbq](https://github.com/stearnsbq) for
+[more headsets](../docs/headsets.md), and
 [libsurvive](https://github.com/cntools/libsurvive)'s authors for working out how the hardware
 talks.
 
-LighthouseSync is not affiliated with CreoleVR, Meta or Valve. Meta Quest is a trademark of Meta
-Platforms, Inc.; Steam Frame and SteamVR are trademarks of Valve Corporation. Rooting a headset and
+LighthouseSync is not affiliated with CreoleVR, Meta, Pico, Samsung or Valve. Meta Quest is a trademark
+of Meta Platforms, Inc.; Steam Frame and SteamVR are trademarks of Valve Corporation. Rooting a headset and
 running code inside its system services is at your own risk.

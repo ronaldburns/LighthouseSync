@@ -8,7 +8,7 @@ The Overview page's title says what LighthouseSync is waiting for. Find it here.
 | --- | --- |
 | **Driver not loaded** | In SteamVR's settings, open **Startup / Shutdown > Manage add-ons** and turn on **questlhsync**, which is LighthouseSync's driver. Then restart SteamVR. |
 | **Driver not running** | Restart SteamVR. |
-| **Waiting for a supported headset** | Start your streaming app. If your headset isn't a Steam Frame, Quest Pro, 3 or 3S, turn on **Any headset** in Settings. |
+| **Waiting for a supported headset** | Start your streaming app. If your headset isn't one of [these](headsets.md), turn on **Any headset** in Settings. |
 | **Looking for the headset** | Wake the headset, and check that it's on the same network as the PC. If it still isn't found, enter its IP address under **Headset address** in Settings. Some routers block the search, and guest networks often keep devices apart. |
 | **Connecting** | Wait a moment. If it stays there, restart the headset. |
 | **No camera frames** | Put the headset on. The cameras only run while it tracks. |

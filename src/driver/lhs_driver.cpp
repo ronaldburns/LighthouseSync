@@ -454,8 +454,14 @@ void OnCalibration(const std::string &json) {
       const JVal *w = cams->a[i].get("width"), *h = cams->a[i].get("height");
       if (w && h) size((int)i, (int)w->num(), (int)h->num());
     }
-  // Meta's and the Galaxy XR's: CameraCalibration entries with an Id and an ImageSize
-  for (const char *key : {"CameraCalibration", "GxrCameraCalibration"}) {
+  // a rooted Pico 4's: "cameras", each with an id, w and h
+  if (const JVal *list = root.get("cameras"); list && list->t == JVal::Arr)
+    for (auto &c : list->a) {
+      const JVal *id = c.get("id"), *w = c.get("w"), *h = c.get("h");
+      if (id && w && h) size((int)id->num(-1), (int)w->num(), (int)h->num());
+    }
+  // Meta's, the Galaxy XR's and the Pico 4 Ultra's: CameraCalibration entries with an Id and an ImageSize
+  for (const char *key : {"CameraCalibration", "GxrCameraCalibration", "PicoCameraCalibration"}) {
     const JVal *list = root.get(key);
     if (!list || list->t != JVal::Arr) continue;
     for (auto &c : list->a) {

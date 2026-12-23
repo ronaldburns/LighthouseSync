@@ -29,6 +29,11 @@ body:
         - Quest 3
         - Quest 3S
         - Quest Pro
+        - Quest 2
+        - Quest 1
+        - Pico 4, 4 Pro or 4 Enterprise
+        - Pico 4 Ultra
+        - Galaxy XR
         - Another one
     validations:
       required: true

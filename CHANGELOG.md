@@ -4,6 +4,8 @@ What LighthouseSync changed, newest first. The first two numbers of a version ar
 
 ## 1.28.5 (2026-12-22)
 
+- **More headsets.** Rooted Pico 4, 4 Pro and 4 Enterprise, Quest 1 and Quest 2, and the Pico 4 Ultra and the Galaxy XR with a headset part from somebody else. [Which ones, and how well they're tested](docs/headsets.md).
+- **Two Quest Pro problems fixed.** With newer headset software it could find no base stations, and with ALVR the Touch Pro controllers lost their button clicks.
 - **The Devices page no longer loses your dongles.** On PCs set to use UTF-8 for all programs, the list of USB dongles could be missing.
 - **LighthouseSync comes with its tests.** They run its own code in simulated rooms, on every pull request and before every release. [What they cover](tests/README.md), and how to measure the accuracy in your own room.
 

@@ -1,6 +1,7 @@
 # LighthouseSync's docs
 
 - [Guide](guide.md): installing, first start, every page, settings, updates and uninstalling
+- [Headsets](headsets.md): which ones work, how to install each, and how well it's tested
 - [Troubleshooting](troubleshooting.md): what each status means, and what to do about it
 - [OpenHouse](openhouse.md): several trackers on one dongle, and 1.0 and 2.0 base stations together
 - [How it works](how-it-works.md): the method, the measurements and the limits

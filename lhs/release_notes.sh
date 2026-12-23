@@ -49,7 +49,7 @@ irm $latest/install.ps1 | iex
 curl -fsSL $latest/install-frame.sh | bash
 \`\`\`
 
-**Quest (rooted, with Magisk):** install \`LighthouseSync-quest-module-$VERSION.zip\` from Magisk's Modules page. Magisk offers new versions after that.
+**Quest or Pico 4 (rooted, with Magisk):** install \`LighthouseSync-quest-module-$VERSION.zip\` or \`LighthouseSync-pico-module-$VERSION.zip\` from Magisk's Modules page. Magisk offers new versions after that. [Other headsets]($blob/docs/headsets.md)
 
 ## About this release
 
