@@ -11,7 +11,7 @@ enum Page { kOverview, kStations, kDevices, kTracking, kSettings, kUpdates, kCam
 struct View {
   int page = kOverview;
   bool vr = false;            // text settings go through the SteamVR keyboard
-  Field host, headset_pref, repo;
+  Field host, repo;
   std::string repo_error;
   double confirm_until = -1;  // Recalibrate waits for a second press until then (Model::now)
   int track_view = 0;         // 0 from above, 1 from the front

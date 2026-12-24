@@ -26,6 +26,7 @@
 #include "lhs/common/lhs_dots.h"
 #include "lhs/common/lhs_fork.h"
 #include "lhs/common/lhs_room.h"
+#include "hosts/steamvr/openvr_sdk.h"
 #include "lhs/common/qlhs_status.h"
 #include "platform/paths.h"
 #include "platform/shared_memory.h"
@@ -97,6 +98,21 @@ bool Pixel(const RigCamera &c, V3 d, double &x, double &y) {
   return x >= 0 && y >= 0 && x <= c.w - 1 && y <= c.h - 1;
 }
 
+// "10.0.0.5, 10.0.0.6" to its parts
+std::vector<std::string> Split(const std::string &s) {
+  std::vector<std::string> out;
+  std::string one;
+  for (char c : s + ",") {
+    if (c == ',' || c == ';' || c == ' ') {
+      if (!one.empty()) out.push_back(one);
+      one.clear();
+    } else {
+      one += c;
+    }
+  }
+  return out;
+}
+
 int State(const std::string &s) {
   static const struct { const char *name; int state; } kStates[] = {
       {"no_hmd", QLHS_NO_HMD},           {"lighthouse_hmd", QLHS_WIRED}, {"disabled", QLHS_DISABLED},
@@ -132,6 +148,7 @@ class Dashboard : public ServiceExtension {
       PublishDots();
     }
     RemoveOldFiles();
+    TakeOldSettings();
   }
 
   void OnStart(Engine &engine, const std::string &) override {
@@ -246,6 +263,12 @@ class Dashboard : public ServiceExtension {
 
   // ---- what the dashboard asks for (worker thread)
   bool TakeCommand(JVal &command) override {
+    if (!first_.empty()) {
+      asked_ = false;
+      command = first_.front();
+      first_.pop_front();
+      return true;
+    }
     if (status_ && status_->cmd_seq != cmd_seen_) {
       cmd_seen_ = status_->cmd_seq;
       const char *text = nullptr;
@@ -275,7 +298,7 @@ class Dashboard : public ServiceExtension {
       w.BeginObject().Key("cmd").Str("set").Key("key").Str(s->second).Key("value").Bool(on).EndObject();
     } else if (key == "host") {
       w.BeginObject().Key("cmd").Str("set").Key("key").Str("hosts").Key("value").BeginArray();
-      if (!value.empty()) w.Str(value);
+      for (const std::string &h : Split(value)) w.Str(h);
       w.EndArray().EndObject();
     } else if (key == "headset") {
       w.BeginObject().Key("cmd").Str("choose_headset").Key("headset").Str(value.empty() ? "auto" : value).EndObject();
@@ -307,6 +330,37 @@ class Dashboard : public ServiceExtension {
     std::error_code ec;
     for (auto &f : std::filesystem::directory_iterator(std::filesystem::u8path(platform::ModuleDir()), ec))
       if (f.path().extension().wstring().rfind(L".lhs-old", 0) == 0) std::filesystem::remove(f.path(), ec);
+  }
+
+  // Up to 1.28 the settings were SteamVR's (steamvr.vrsettings, driver_questlhsync). They come along once, before the
+  // service has settings of its own
+  void TakeOldSettings() {
+    std::error_code ec;
+    if (std::filesystem::exists(std::filesystem::u8path(platform::DataDir() + "\\settings.json"), ec)) return;
+    auto *s = vr::VRSettings();
+    if (!s) return;
+    const char *section = "driver_questlhsync";
+    auto set = [&](const char *key, auto value) {
+      JsonWriter w;
+      w.BeginObject().Key("cmd").Str("set").Key("key").Str(key).Key("value");
+      value(w);
+      w.EndObject();
+      JVal v;
+      if (JParse(w.str(), v)) first_.push_back(v);
+    };
+    char host[512] = "";
+    vr::EVRSettingsError e = vr::VRSettingsError_None;
+    s->GetString(section, "host", host, sizeof host, &e);
+    if (e == vr::VRSettingsError_None && host[0])
+      set("hosts", [&](JsonWriter &w) {
+        w.BeginArray();
+        for (const std::string &h : Split(host)) w.Str(h);
+        w.EndArray();
+      });
+    for (auto [old, key] : {std::pair("gravity", "level_with_imu"), std::pair("record", "record_sessions")}) {
+      const bool on = s->GetBool(section, old, &e);
+      if (e == vr::VRSettingsError_None) set(key, [&](JsonWriter &w) { w.Bool(on); });
+    }
   }
 
   void PublishDots() {
@@ -540,7 +594,9 @@ class Dashboard : public ServiceExtension {
                     : link.relay == LinkRelay::Refused ? LHS_RELAY_REFUSED
                     : link.relay == LinkRelay::None ? LHS_RELAY_NONE : LHS_RELAY_READY;
     Copy(x->relay_error, in_.relay_error);
-    Copy(x->host, s.hosts.empty() ? "" : s.hosts[0]);
+    std::string hosts;
+    for (const std::string &h : s.hosts) hosts += (hosts.empty() ? "" : ", ") + h;
+    Copy(x->host, hosts);
     Copy(x->choice, link.choice);
     x->ncand = (int)std::min<size_t>(link.candidates.size(), LHS_MAX_CANDIDATES);
     for (int i = 0; i < x->ncand; i++) {
@@ -598,6 +654,7 @@ class Dashboard : public ServiceExtension {
     LevelSource level = LevelSource::None;
     double tilt = 0, level_sd = 0;
   } in_;
+  std::deque<JVal> first_;  // the settings of a version up to 1.28, still to be taken over
   double published_ = 0;
   int cmd_seen_ = 0, seq_ = 0;
   bool asked_ = false;  // the command under way is a setting: the dashboard waits for its answer

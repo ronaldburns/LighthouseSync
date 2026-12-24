@@ -23,8 +23,12 @@
 namespace lhsync {
 
 namespace {
+// A build with an app of its own names that app's file and its instance mutex.
 #ifdef _WIN32
-const char kAppFile[] = "LHSync.exe";
+#ifndef LHSYNC_APP_FILE
+#define LHSYNC_APP_FILE "LHSync.exe"
+#endif
+const char kAppFile[] = LHSYNC_APP_FILE;
 const char kSep[] = "\\";
 
 bool FileExists(const std::string &path) {
@@ -48,7 +52,11 @@ bool FileExists(const std::string &path) {
 
 #ifdef _WIN32
 bool AppRunning() {
+#ifdef LHSYNC_APP_MUTEX
+  std::string name = "Local\\" LHSYNC_APP_MUTEX;
+#else
   std::string name = "Local\\" + platform::AppInstanceName();
+#endif
   std::wstring w(name.begin(), name.end());
   HANDLE m = OpenMutexW(SYNCHRONIZE, FALSE, w.c_str());
   if (!m) return false;

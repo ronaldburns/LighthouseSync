@@ -85,7 +85,7 @@ StateLine State(const Model &m) {
       if (s.paused) return {"Locked, corrections paused", "Lighthouse devices stay where they are until you resume.", col::warn};
       return {"Locked", "Lighthouse devices follow the headset's own tracking.", col::good};
     case QLHS_DISABLED:
-      return {"Turned off", "The driver is turned off in SteamVR's settings (driver_questlhsync, enable).", col::dim};
+      return {"Turned off", "Turn on Align lighthouse devices on the Settings page to use it.", col::dim};
     case QLHS_WIRED:
       return {"Wired headset", "SteamVR's headset is a wired one, so LighthouseSync stays out of the way.", col::dim};
     default: return {"Starting", "", col::dim};
@@ -352,6 +352,28 @@ void StationsCard(const Model &m) {
 
 bool CopiedCamera(const Model &m);
 
+// what the driver has noticed that needs the user
+void DriverWarnings(const Model &m) {
+  if (!m.have_extra || m.stale) return;
+  static const struct { const char *code, *text; } kWarnings[] = {
+      {"restart_steamvr", "SteamVR was set to use only one driver at a time. That's fixed now. Restart SteamVR."},
+      {"space_calibrator_loaded", "Space Calibrator is on too. It also moves your trackers and controllers, so turn one of the two off."},
+      {"relay_restart", "Turn your controllers off and on again so the headset can use them, or restart SteamVR."},
+      {"part_old", "The software on your headset is older than the one on this PC. The Updates page shows how to update it."},
+      {"level_none", "Nothing tells LighthouseSync which way is level yet. A third base station or a tracker with an accelerometer would."},
+  };
+  const std::string all = F(" %s ", m.ex.warnings);
+  for (auto &w : kWarnings)
+    if (all.find(F(" %s ", w.code)) != std::string::npos) {
+      Notice(w.text, col::warn);
+      Gap(4);
+    }
+  if (m.ex.fault[0]) {
+    Notice(F("The headset can't read its cameras: %s", m.ex.fault).c_str(), col::bad);
+    Gap(4);
+  }
+}
+
 void PageOverview(Model &m, View &v, Actions &a) {
   const QlhsStatus &s = m.st;
   StateLine sl = State(m);
@@ -390,11 +412,12 @@ void PageOverview(Model &m, View &v, Actions &a) {
   Gap(10);
 
   if (confirm) {
-    Notice("Recalibrating forgets this headset's alignment and pose timing, and finds the base stations again. A "
-           "reference frame you measured yourself stays.",
+    Notice("Recalibrating forgets how this room is levelled, where its base stations are and this headset's alignment, "
+           "and finds them again.",
            col::warn);
     Gap(4);
   }
+  DriverWarnings(m);
   if (m.upd.state == kUpdAvailable) {
     if (Notice((m.upd.other ? F("%s from %s is available.", m.upd.latest.c_str(), m.upd.repo.c_str())
                             : F("LighthouseSync %s is available.", m.upd.latest.c_str())).c_str(), col::accent, "See what's new"))
@@ -1346,6 +1369,28 @@ void PageDevices(Model &m, View &, Actions &) {
 
 // ---------------------------------------------------------------- settings
 
+// which of several headsets to use: the ones that answered, and the one chosen should it be off
+void HeadsetChoice(const Model &m, Actions &a, bool enabled) {
+  const LhsExtra &x = m.ex;
+  std::vector<std::pair<std::string, std::string>> all = {{"", "Automatic"}};
+  bool found = !x.choice[0];
+  for (int i = 0; i < x.ncand && i < LHS_MAX_CANDIDATES; i++) {
+    all.push_back({x.cand[i].id, F("%s (%s)", x.cand[i].model[0] ? x.cand[i].model : "Headset", x.cand[i].address)});
+    found |= !strcmp(x.cand[i].id, x.choice);
+  }
+  if (!found) all.push_back({x.choice, "The one you chose (off now)"});
+  Text("Headset", col::text, g_fonts.medium, kBody);
+  Wrapped("When several headsets answer, Automatic takes the one SteamVR is showing, or else the last one used.", col::dim, kSmall + 0.5f);
+  Gap(4);
+  for (size_t i = 0; i < all.size(); i++) {
+    if (i) ImGui::SameLine(0, S(8));
+    if (ImGui::GetContentRegionAvail().x < ButtonWidth(all[i].second.c_str())) ImGui::NewLine();
+    const bool on = all[i].first == x.choice;
+    if (Button((all[i].second + "##choice" + all[i].first).c_str(), on ? kPrimary : kNormal, enabled) && !on) a.SetSetting("headset", all[i].first);
+  }
+  SettingNote(m, "headset");
+}
+
 void PageSettings(Model &m, View &v, Actions &a) {
   Row r = TitleBegin("Settings", 0);
   TitleEnd(r);
@@ -1364,28 +1409,41 @@ void PageSettings(Model &m, View &v, Actions &a) {
               "Leave it empty to find the headset on the network by itself. If your router drops broadcasts, enter the "
               "headset's IP address. Separate several with commas.",
               "Found automatically", drv);
-  Divider();
-  TextSetting(m, v, a, v.headset_pref, "headset", x.headset_pref, "Preferred headset",
-              "When several headsets answer, use the one with this serial number. Leave it empty to take the first.",
-              "Any", drv);
-  Divider();
-  BoolSetting(m, a, "anyHmd", x.any_hmd, "Any headset",
-              "Align to SteamVR's headset even when it isn't " QLHS_HEADSETS ", such as another rooted headset running "
-              "lhsyncd. Never a lighthouse headset. Takes effect after SteamVR restarts.",
-              drv);
+  if (x.ncand > 1 || x.choice[0]) {
+    Divider();
+    HeadsetChoice(m, a, drv);
+  }
   CardEnd();
 
   CardBegin(W);
   CardTitle("Tracking");
   Gap(4);
-  BoolSetting(m, a, "gravity", x.gravity, "Gravity levelling",
-              "Levels the lighthouse space using the accelerometers of lighthouse devices while they rest.", drv);
+  BoolSetting(m, a, "enabled", x.enabled, "Align lighthouse devices",
+              "Turned off, trackers and controllers stay where SteamVR's own lighthouse tracking puts them.", drv);
   Divider();
-  BoolSetting(m, a, "steadyStations", x.steady, "Steady base stations",
-              "Places base stations at the average of their measurements instead of moving them with each new one. "
-              "Takes effect after SteamVR restarts.",
+  BoolSetting(m, a, "gravity", x.gravity, "Gravity levelling",
+              "Levels the lighthouse space using the accelerometers of your trackers and controllers.", drv);
+  Divider();
+  BoolSetting(m, a, "hide", x.hide, "Hide devices until aligned",
+              "Trackers and controllers stay hidden until LighthouseSync knows where they are, instead of showing up "
+              "somewhere else in the room first.",
               drv);
   CardEnd();
+
+  if (x.relay || x.relay_part != LHS_RELAY_NONE) {
+    CardBegin(W);
+    CardTitle("Controllers");
+    Gap(4);
+    BoolSetting(m, a, "relay", x.relay, "Use Index controllers in the headset's own SteamVR",
+                "On a Steam Frame, controllers connected to this PC can point and click in the dashboard on the headset.", drv);
+    const char *why = !x.relay                            ? ""
+                      : x.relay_error[0]                  ? x.relay_error
+                      : x.relay_part == LHS_RELAY_NO_KEY  ? "The headset doesn't know this PC yet."
+                      : x.relay_part == LHS_RELAY_REFUSED ? "The headset belongs to another PC."
+                      : x.relay_part == LHS_RELAY_NONE    ? "The connected headset can't take controllers." : "";
+    if (*why) Text(why, col::warn, g_fonts.body, kSmall);
+    CardEnd();
+  }
 
   CardBegin(W);
   CardTitle("Base stations");
@@ -2139,11 +2197,6 @@ void PageDiagnostics(Model &m, View &v, Actions &a) {
   if (x.heartbeat[0]) {
     Gap(2);
     Mono(x.heartbeat, col::dim, kSmall);
-  }
-  if (x.camera_info[0]) {
-    Gap(4);
-    Text("Cameras, as the headset reports them", col::faint, g_fonts.medium, kSmall);
-    Mono(x.camera_info, col::dim, kSmall);
   }
   CardEnd();
   CardsEnd();

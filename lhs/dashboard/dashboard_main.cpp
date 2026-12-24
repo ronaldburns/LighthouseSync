@@ -102,10 +102,12 @@ std::wstring DriverRoot() {
   return GetFileAttributesW((d + L"\\driver.vrdrivermanifest").c_str()) != INVALID_FILE_ATTRIBUTES ? d : ExeDir();
 }
 
-std::wstring DataDir() {  // the driver's (driver_main.cpp DataDir)
+// QuestLHSync: the dashboard's own files and downloads, where they've been since the first version. LHSync: the driver's
+// (platform::DataDir): its log, settings, recordings and what it learned
+std::wstring DataDir(const wchar_t *name) {
   wchar_t b[MAX_PATH * 2];
   DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", b, _countof(b));
-  std::wstring d = (n ? std::wstring(b, n) : ExeDir()) + L"\\QuestLHSync";
+  std::wstring d = (n ? std::wstring(b, n) : ExeDir()) + L"\\" + name;
   CreateDirectoryW(d.c_str(), nullptr);
   return d;
 }
@@ -425,7 +427,7 @@ struct App : Actions {
   std::string kb_key;  // the setting the SteamVR keyboard is open for
 
   LogTail log;
-  std::wstring data_dir, prefs_path;
+  std::wstring data_dir, driver_dir, prefs_path;
   double log_at = -1, check_at = 0;
   bool woke = false;
 
@@ -462,8 +464,7 @@ struct App : Actions {
   void HeadsetInstall() override { link.Install(); }
 
   void OpenDataFolder() override {
-    CreateDirectoryW(data_dir.c_str(), nullptr);
-    ShellExecuteW(nullptr, L"open", data_dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    ShellExecuteW(nullptr, L"open", driver_dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
   }
 
   void OpenUrl(const std::string &url) override {
@@ -1070,11 +1071,12 @@ struct App : Actions {
 
   int Run(HINSTANCE inst) {
     managed = server_up = ServerUp();
-    data_dir = DataDir();
+    data_dir = DataDir(L"QuestLHSync");
+    driver_dir = DataDir(L"LHSync");
     prefs_path = data_dir + L"\\dashboard.json";
     LoadPrefs(prefs_path, m.prefs);
-    m.data_dir = Utf8(data_dir);
-    log.path = data_dir + L"\\questlhsync.log";
+    m.data_dir = Utf8(driver_dir);
+    log.path = driver_dir + L"\\lhsync.log";
     m.now = Now();
 
     atlas = IM_NEW(ImFontAtlas)();
@@ -1197,11 +1199,12 @@ int SelfTest(App &app, HINSTANCE inst, const std::string &out) {
   auto line = [&](const std::string &s) { r += s + "\n"; };
   Model &m = app.m;
   app.managed = true;
-  app.data_dir = DataDir();
+  app.data_dir = DataDir(L"QuestLHSync");
+  app.driver_dir = DataDir(L"LHSync");
   LoadPrefs(app.data_dir + L"\\dashboard.json", m.prefs);
   app.prefs_path = Wide(out) + L".prefs.json";  // ReadDriver saves new base stations; not into the real one
-  m.data_dir = Utf8(app.data_dir);
-  app.log.path = app.data_dir + L"\\questlhsync.log";
+  m.data_dir = Utf8(app.driver_dir);
+  app.log.path = app.driver_dir + L"\\lhsync.log";
   app.atlas = IM_NEW(ImFontAtlas)();
   ui::LoadFonts(app.atlas);
   app.vr_ctx = app.MakeContext();
@@ -1278,7 +1281,7 @@ int SelfTest(App &app, HINSTANCE inst, const std::string &out) {
   }
 
   upd::Start(DriverRoot(), app.data_dir);
-  for (std::string repo : {m.prefs.repo, std::string("CreoleVR/QuestLHSync")}) {
+  for (std::string repo : {m.prefs.repo, std::string("LHSync/LHSync")}) {
     upd::Check(repo);
     UpdateInfo u;
     for (double t0 = Now(); Now() - t0 < 25; Sleep(100)) {

@@ -9,7 +9,7 @@
 #define LHS_VERSION_NUM 0,0,0,0
 #endif
 
-1 ICON "lhs\\icon.ico"
+1 ICON "..\\icon.ico"
 
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION LHS_VERSION_NUM

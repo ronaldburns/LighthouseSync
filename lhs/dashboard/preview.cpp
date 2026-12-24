@@ -73,8 +73,6 @@ Model Sample(const char *kind) {
   x.lines_per_s = 248;
   x.heartbeat_age = 0.6;
   Put(x.heartbeat, sizeof x.heartbeat, "T 1729713242 cams 4 fps 60.0 60.0 60.0 60.0 drop 0");
-  Put(x.camera_info, sizeof x.camera_info,
-      "XRService 2, cameras 0 /dev/video2 1280x960 bpl 1280, 1 /dev/video3 1280x960 bpl 1280, 2 /dev/video4 1280x960, 3 /dev/video5 1280x960");
   x.spot_frames = 548120; x.spot_seen = 92311; x.spot_used = 80544; x.spot_still = 6120; x.spot_fast = 2210;
   x.spot_big = 1508; x.spot_other = 1650; x.spot_dim = 279;
   x.ncam = 4;
@@ -150,7 +148,7 @@ Model Sample(const char *kind) {
       c.edge[k][1] = atan2f(y, sqrtf(vx * vx + z * z)) / r;
     }
   }
-  x.gravity = 1; x.steady = 1; x.any_hmd = 0; x.record = 0;
+  x.enabled = x.gravity = x.hide = 1; x.relay_part = LHS_RELAY_READY; x.level = 2;
 
   m.vr = true;
   auto dev = [&](int kind, const char *serial, const char *model, float px, float py, float pz, float yaw_deg, bool trk) {
@@ -225,7 +223,7 @@ Model Sample(const char *kind) {
       "## TLDR\n\n- **The Tracking view** keeps base stations SteamVR lost for a moment.\n- Settings changed in VR save right away.\n"
       "- [QuestLHSync 1.99](https://example.com/releases): faster first lock on the Steam Frame.\n\n## In detail\n\n### Not shown\n";
   m.prefs.developer = true;
-  m.data_dir = "C:\\Users\\you\\AppData\\Local\\QuestLHSync";
+  m.data_dir = "C:\\Users\\you\\AppData\\Local\\LHSync";
   for (int i = 0; i < 60; i++)
     m.log.push_back(ui::F("2026-10-23 21:%02d:%02d  sample log line %d: lighthouse frame, sightings, timing", 10 + i * 7 / 60, i * 7 % 60, i));
 
