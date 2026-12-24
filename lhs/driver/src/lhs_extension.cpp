@@ -34,6 +34,10 @@
 #include "service/stations/openhouse_room.h"
 #include "service/status_message.h"
 
+#ifndef LHS_OPENHOUSE_ROOM  // the tests have one of their own
+#define LHS_OPENHOUSE_ROOM platform::OpenHouseRoomMappingName()
+#endif
+
 namespace lhsync {
 namespace {
 
@@ -88,14 +92,6 @@ std::vector<V3> Outline(const CameraRig &rig, int cam) {
     if (rig.Ray(cam, cx[k] + (cx[k + 1] - cx[k]) * f, cy[k] + (cy[k + 1] - cy[k]) * f, at, d)) e.push_back(d);
   }
   return e;
-}
-
-// where a camera-frame direction lands on the image; false off it
-bool Pixel(const RigCamera &c, V3 d, double &x, double &y) {
-  if (d.z <= 0.05 * norm(d) || !c.lens.Project(d, x, y)) return false;
-  x = c.lens.cx + (x - c.lens.cx) * c.ir_scale;
-  y = c.lens.cy + (y - c.lens.cy) * c.ir_scale;
-  return x >= 0 && y >= 0 && x <= c.w - 1 && y <= c.h - 1;
 }
 
 // "10.0.0.5, 10.0.0.6" to its parts
@@ -390,7 +386,6 @@ class Dashboard : public ServiceExtension {
     if (!f.rig->Pose(f.cam, Rc, tc)) return;
     LhsCamView *v = View(f.cam);
     if (!v) return;
-    const RigCamera &rc = f.rig->cams[f.cam];
     const M3 back = T(f.R * Rc);  // camera <- headset space
     const V3 eye = f.p + f.R * tc;
     v->t = f.pc;
@@ -401,11 +396,12 @@ class Dashboard : public ServiceExtension {
     Direction(f.R * V3{0, 0, -1}, head_.head_az, head_.head_el);
     for (size_t i = 0; i < placed_.size(); i++) {
       Direction(placed_[i] - f.p, head_.st_az[i], head_.st_el[i]);
-      const V3 c = back * (placed_[i] - eye);
+      V3 c = back * (placed_[i] - eye);
+      c = c * (1 / norm(c));
       const double n = std::hypot(c.x, c.y);
       double x = 0, y = 0;
       LhsAim &a = v->st[i];
-      a.in_view = Pixel(rc, c, x, y);
+      a.in_view = f.rig->Pixel(f.cam, c, x, y);
       a.x = (float)(a.in_view ? x + 0.5 : n > 0 ? c.x / n : 0);  // the headset's pixels have their centres at .5
       a.y = (float)(a.in_view ? y + 0.5 : n > 0 ? c.y / n : -1);
     }
@@ -492,7 +488,7 @@ class Dashboard : public ServiceExtension {
       moved_ = now;
     }
     openhouse_room r{};
-    const std::string name = platform::OpenHouseRoomMappingName();
+    const std::string name = LHS_OPENHOUSE_ROOM;
     if (stations.origin == StationOrigin::OpenHouse && (openhouse_.is_open() || openhouse_.Open(name)) &&
         ReadRoomSeqlock(openhouse_.data(), openhouse_.size(), &r)) {
       o.source = LHS_ROOM_OPENHOUSE;

@@ -1,9 +1,17 @@
-// The driver whole, as SteamVR loads it, in real time: a headset, three base stations and a tracker on a foot report
-// where they are, and the tracker has to come out where the foot really is. As in SteamVR, one thread reports the poses
-// while another brings what the cameras see.
-#include "../src/driver/driver_main.cpp"
-
+// The driver whole, in real time: a headset, three base stations and a tracker on a foot report where they are, and the
+// tracker has to come out where the foot really is. As in SteamVR, one thread reports the poses; what the cameras see
+// comes over a real connection, from a stand-in for the headset on this PC.
 #include <timeapi.h>
+
+#include <atomic>
+#include <thread>
+
+#include "hosts/steamvr/devices.h"
+#include "hosts/steamvr/local_sources.h"
+#include "hosts/steamvr/steamvr_host.h"
+#include "platform/clock.h"
+#include "service/service.h"
+#include "tools/fake_headset/fake_headset.h"
 
 #include "support/room.h"
 #include "support/steamvr.h"
@@ -23,7 +31,15 @@ struct Plan {
   double jump = 1e9;          // the headset's own space moves, by 6 degrees and 12 cm
 };
 
-class PoseTest {
+double QpcNow() { return platform::MonotonicSeconds(); }
+
+// SteamVR's side of the driver, without starting the dashboard
+struct Host : SteamVrHost {
+  using SteamVrHost::SteamVrHost;
+  void StartApp() override {}
+};
+
+class PoseTest : public EventSink {
  public:
   explicit PoseTest(const char *headset_system) : random_(1), walk_(random_, {0, 1.6, 0}, {.9, .12, .8}) {
     timeBeginPeriod(1);
@@ -42,20 +58,35 @@ class PoseTest {
       steamvr_.devices[kStation1 + i].text[vr::Prop_ModeLabel_String] = std::to_string(channels[i]);
     }
     Describe(kTracker, "lighthouse", "Tracker", "LHR-AAAA0001", vr::TrackedDeviceClass_GenericTracker);
-    // these two read SteamVR's own files and driver, which aren't here
-    steamvr_.switches = {{"gravity", false}, {"steadyStations", false}};
+    steamvr_.switches = {{"activateMultipleDrivers", true}};
     steamvr_.on_pose = [this](uint32_t device, const vr::DriverPose_t &pose) { Received(device, pose); };
   }
 
   bool Start() {
-    driver_ = (vr::IServerTrackedDeviceProvider *)HmdDriverFactory(vr::IServerTrackedDeviceProvider_Version, nullptr);
-    if (!Check(driver_ && driver_->Init(&steamvr_) == vr::VRInitError_None && g_sync, "the driver starts")) return false;
     std::string error;
-    if (!Check(g_sync->SetCalibration(room::Calibration(), &error), "the calibration loads %s", error.c_str())) return false;
-    lhs::OnCalibration(room::Calibration());
-    return optics_.Load(room::Calibration(), &error);
+    fakeheadset::FakeHeadsetConfig headset;
+    headset.model = "Steam_Frame";
+    headset.payload = room::Calibration();
+    headset_.SetClock([](double pc) { return (int64_t)((pc - room::kHeadsetClock) * 1e9); });
+    if (!Check(headset_.Start(headset, &error), "the headset is there %s", error.c_str())) return false;
+    vr::InitServerDriverContext(&steamvr_);
+    dashboard_ = MakeLocalSources().extension;
+    host_ = std::make_unique<Host>(devices_, runtime_, this);
+    host_->Init();
+    ServiceOptions o;  // as driver_main.cpp, but only this PC is searched, and none of the lighthouse dongles is opened
+    o.data_dir = test::Dir();
+    o.endpoint_name = "lighthousesync-test-" + std::to_string(GetCurrentProcessId());
+    o.discovery_targets = {"127.0.0.1:" + std::to_string(headset_.udp_port())};
+    o.openhouse_room = o.builtin_imu = false;
+    service_ = std::make_unique<Service>(*host_, o);
+    service_->SetExtension(dashboard_.get());
+    return Check(service_->Start(&error), "the driver starts %s", error.c_str()) && optics_.Load(room::Calibration(), &error);
   }
-  void Stop() { driver_->Cleanup(); }
+  void Stop() {
+    service_->Stop();
+    host_->Stop();
+    headset_.Stop();
+  }
 
   // placed: whether to wait until the driver has put the tracker in its place
   bool Run(const Plan &plan, bool placed = true) {
@@ -76,7 +107,7 @@ class PoseTest {
       }
       if (since && !jumped_at_ && now >= since + plan.jump) jumped_at_ = now;
       if (now >= next_stations) next_stations = now + 1, ReportStations();
-      if (now >= next_run) next_run = now + 1 / 90., driver_->RunFrame();
+      if (now >= next_run) next_run = now + 1 / 90., devices_.Frame();
       if (now >= next_pose) {
         next_pose = now + 1 / 170.;
         const Pose head = walk_.At(now), foot = {head.R, head.p + head.R * V3{0.05, -1.45, 0.1}};
@@ -84,7 +115,7 @@ class PoseTest {
         Report(kHeadset, jumped_at_ ? Jumped(head) : head);
         Report(kTracker, {space_(foot.R), sent_ = space_(foot.p)});
       }
-      if (!since && now > start + 5 && !got_.empty() && got_.back().t > now - 1 && Worst(now - 5, now) < 0.02) {
+      if (!since && now > start + 5 && !got_.empty() && got_.front().t < now - 1 && got_.back().t > now - 1 && Worst(now - 5, now) < 0.02) {
         since = now;
         test::Note("the tracker is in its place after %.0f s", since - start);
       }
@@ -119,6 +150,8 @@ class PoseTest {
   }
 
  private:
+  void OnEvent(const Event &e) override { test::Note("%s", FormatEvent(e).c_str()); }
+
   struct Got { double t, off; };
 
   void Describe(int device, const char *system, const char *model, const char *serial, int kind) {
@@ -145,10 +178,9 @@ class PoseTest {
 
   void Received(uint32_t device, const vr::DriverPose_t &pose) {
     if (device != kTracker || !pose.poseIsValid) return;
-    double p[3];
-    vr::HmdQuaternion_t q;
-    RawPose(pose, p, q);
-    const V3 at{p[0], p[1], p[2]};
+    V3 at;
+    Quat q;
+    RawPose(pose, &at, &q);
     changed_ += norm(at - sent_) > 1e-9;
     got_.push_back({QpcNow(), norm(at - wanted_)});
   }
@@ -162,12 +194,11 @@ class PoseTest {
   void TakePictures(double now, unsigned number, room::Random &random) {
     const double t = now - 0.004;
     const Pose head = walk_.At(t - kExpoDefault);
-    g_sync->OnPing(now - 0.002, now, now - 0.001 - room::kHeadsetClock);
     for (int cam = 2; cam < 4; cam++) {
       room::Picture picture(optics_, cam, head, random);
       for (const room::Station &s : stations_)
         if (random.Chance(.3)) picture.Add(s.p, 5, 255);
-      g_sync->OnLine(now, picture.Line(number, t).c_str());
+      headset_.Send(picture.Line(number, t));
     }
   }
 
@@ -177,7 +208,13 @@ class PoseTest {
   room::Space space_;
   Optics optics_;
   std::vector<room::Station> stations_;
-  vr::IServerTrackedDeviceProvider *driver_ = nullptr;
+  fakeheadset::FakeHeadset headset_;
+  OpenVrDeviceProps props_;
+  OpenVrRuntime runtime_;
+  Devices devices_{props_};
+  std::unique_ptr<ServiceExtension> dashboard_;
+  std::unique_ptr<Host> host_;
+  std::unique_ptr<Service> service_;
   double jumped_at_ = 0;
   std::vector<double> turned_at_;
   V3 sent_, wanted_;

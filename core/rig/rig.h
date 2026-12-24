@@ -57,6 +57,8 @@ struct CameraRig {
   bool Pose(int cam, M3 &R, V3 &t) const;
   // Camera-frame direction dc (dc.z > 0.05) lands at least margin px inside the image.
   bool InImage(int cam, V3 dc, double margin) const;
+  // ... and where it lands (px); false off the image.
+  bool Pixel(int cam, V3 dc, double &x, double &y) const;
   // Calibrated and used for sightings.
   bool Used(int cam) const { return cam >= 0 && cam < kMaxCam && cams[cam].valid && cams[cam].use; }
   // Ids of the calibrated cameras with use false, "0, 1"; "" for none.

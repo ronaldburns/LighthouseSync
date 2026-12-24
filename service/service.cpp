@@ -72,6 +72,11 @@ fs::path U8(const std::string &p) {
 
 }  // namespace
 
+bool Host::Wait(double s) {
+  platform::SleepMs((int)(s * 1000) + 1);
+  return false;
+}
+
 struct Service::Impl : HostPoseSink, EventSink {
   Host &host;
   ServiceOptions opt;
@@ -342,10 +347,20 @@ struct Service::Impl : HostPoseSink, EventSink {
       double now = Now();
       Tick(now);
       next += kTickS;
-      double wait = next - Now();
-      if (wait < -1) next = Now();
-      if (wait > 0) platform::SleepMs((int)(wait * 1000) + 1);
+      if (next - Now() < -1) next = Now();
+      for (double wait; run && (wait = next - Now()) > 0;)
+        if (host.Wait(wait)) Follow(Now());
     }
+  }
+
+  // A base station jumped between two ticks: the devices follow it now.
+  void Follow(double now) {
+    if (sessions_seen == 0 || !host_started) return;
+    Stations(now);
+    Transform x = engine->Tick(now);
+    if (!settings.enabled) x = Transform();
+    relay->SetTransform(x);
+    host.Apply(x, settings.hide_unplaced && link->Status().state == LinkState::Connected);
   }
 
   void Tick(double now) {

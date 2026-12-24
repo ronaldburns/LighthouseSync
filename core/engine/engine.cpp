@@ -980,6 +980,21 @@ bool EngineCore::CarryJump(const PoseBreak &pb) {
   return true;
 }
 
+// SteamVR solves its base stations' places again now and then, and turns lighthouse space with the station it hangs it on:
+// every lighthouse device then jumps in one pose, 11 cm in a recording. (A held room does not do that.)
+bool EngineCore::StationsJumped() {
+  std::lock_guard<std::mutex> g(raw_m_);
+  if (room_raw_ || frame_.room()) return false;
+  for (auto &kv : raw_) {
+    auto o = stepped_.find(kv.first);
+    if (o == stepped_.end()) continue;
+    if (norm(kv.second.first - o->second.first) > kStationJump ||
+        RotDeg(kv.second.second * T(o->second.second)) > kStationJumpDeg)
+      return true;
+  }
+  return false;
+}
+
 Transform EngineCore::TickStep(double now) {
   ApplyHeadset();
   if (int src = hmd_src_; src != hmd_said_) {
@@ -989,6 +1004,13 @@ Transform EngineCore::TickStep(double now) {
   if (int b = poses_.brk_id(); b != brk_seen_) {
     PoseBreak pb = poses_.last_break();
     if (pb.gap_s < kBrkJumpGap && CarryJump(pb)) brk_seen_ = b;
+  }
+  if (now - last_step_ < kStepEvery && StationsJumped()) {  // the frame at once, which is quick; the rest at the next step
+    {
+      std::lock_guard<std::mutex> g(raw_m_);
+      stepped_ = raw_;
+    }
+    frame_.Update(stepped_);
   }
   if (now - last_step_ >= kStepEvery) {
     last_step_ = now;
@@ -1049,7 +1071,9 @@ Transform EngineCore::TickStep(double now) {
       rotors = rotors && ch != chans.end() && RotorPeriod(ch->second) > 0;
     }
     rotors_ = rotors;
-    if (!sfile_.loaded && !raw.empty()) {  // first run: the reference frame is pinned to the station nearest the origin
+    // First run: the reference frame is pinned to the station nearest the origin, once the room is settled: OpenHouse hands
+    // a new one out before it knows its level, up to 5 deg off.
+    if (!sfile_.loaded && !raw.empty() && settled_) {
       auto best = raw.begin();
       for (auto it = raw.begin(); it != raw.end(); ++it)
         if (norm(it->second.first) < norm(best->second.first)) best = it;
@@ -1071,6 +1095,7 @@ Transform EngineCore::TickStep(double now) {
         emit_("room.anchor_moved", {FStr("anchor", sfile_.anchor)});
       }
     }
+    stepped_ = raw;
     room = room && sfile_.loaded;
     if (room != frame_.room())
       emit_("room.mode", {FStr("mode", room ? "held" : "fitted")});

@@ -18,7 +18,7 @@ bool PlausiblePose(V3 p, const Quat &q);
 class SteamVrStations {
  public:
   // A station pose in raw lighthouse space. Pose threads; one writer per index.
-  void Store(uint32_t index, V3 p, const Quat &q);
+  bool Store(uint32_t index, V3 p, const Quat &q);  // true: it jumped (kStationJump) from its last pose
   // The poses of GetRawTrackedDevicePoses: the valid, connected, Running_OK, plausible ones are stored.
   void StoreRaw(const vr::TrackedDevicePose_t *poses, uint32_t count);
   // The stored poses of the devices of kind Station: origin Runtime, held false, settled true, epoch 0, room "".

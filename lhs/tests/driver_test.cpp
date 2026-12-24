@@ -1,12 +1,15 @@
-// The driver's parts together, from the headset's lines to the shared memory the dashboard reads: with SteamVR's own
+// The driver's parts together, from the headset's lines to the shared memory the dashboard reads (lhs/driver): with SteamVR's own
 // base stations, with OpenHouse's, and with 1.0 and 2.0 base stations in one room.
 #include <algorithm>
 #include <map>
 #include <memory>
 
-#include "../src/driver/lhs_driver.h"
-#include "../src/driver/net.h"
-#include "../src/driver/openhouse.h"
+#include "core/engine/engine.h"
+#include "core/util/device_id.h"
+#include "hosts/steamvr/local_sources.h"
+#include "service/headset_link.h"
+#include "service/stations/station_source.h"
+#include "third_party/openhouse/room_shm.h"
 #include "support/room.h"
 #include "support/steamvr.h"
 #include "support/test.h"
@@ -56,7 +59,7 @@ const T *View(const wchar_t *name) {
 class FakeOpenhouse {
  public:
   explicit FakeOpenhouse(Openhouse kind) : kind_(kind) {
-    HANDLE map = CreateFileMappingA(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof *room_, OPENHOUSE_ROOM_WIN32_NAME);
+    HANDLE map = CreateFileMappingA(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof *room_, (std::string("Local\\") + test::RoomName()).c_str());
     room_ = (openhouse_room *)MapViewOfFile(map, FILE_MAP_ALL_ACCESS, 0, 0, sizeof *room_);
     memset(room_, 0, sizeof *room_);
     room_->magic = OPENHOUSE_ROOM_MAGIC;
@@ -103,15 +106,14 @@ class FakeOpenhouse {
 // What a spot in a picture really was
 struct Truth { int kind, station, x10, y10; };
 
-class DriverTest {
+class DriverTest : EventSink {
  public:
   explicit DriverTest(const Setup &setup)
-      : setup_(setup), random_(1), walk_(random_, {0, 1.6, 0}, {.9, .12, .8}), sync_(Config(), Log),
-        link_(&sync_, Log, [](double, const std::string &) {}), room_(test::Dir() + "/openhouse_room", Log) {
+      : setup_(setup), random_(1), walk_(random_, {0, 1.6, 0}, {.9, .12, .8}), engine_(Config(), *this) {
     vr::InitServerDriverContext(&steamvr_);
-    lhs::Init(Log);
-    lhs::Watch(sync_);
-    room_.on_state = [this](double now, const OpenhouseRoom::State &s) { lhs::OnRoom(now, s, sync_); };
+    dashboard_ = MakeLocalSources().extension;
+    dashboard_->OnStart(engine_, test::Dir());
+    room_ = MakeOpenHouseRoomSource(test::RoomName());
     if (setup.openhouse) openhouse_ = std::make_unique<FakeOpenhouse>(setup.openhouse);
     const V3 places[7] = {{-2.1, 2.3, -1.9}, {2.2, 2.2, 1.6}, {1.9, 2.4, -2.0}, {-2.0, 2.2, 1.8}, {0.2, 2.5, -2.3}, {-2.5, 2.0, 0.1}, {2.6, 2.3, -0.2}};
     const int channels[7] = {1, 5, 9, 13, 2, 3, 4};
@@ -125,24 +127,21 @@ class DriverTest {
 
   void Run() {
     std::string error;
-    if (!Check(sync_.SetCalibration(room::Calibration(), &error), "the calibration loads %s", error.c_str())) return;
-    lhs::OnCalibration(room::Calibration());
+    if (!Check(engine_.SetRig(room::Calibration(), &error), "the calibration loads %s", error.c_str())) return;
     optics_.Load(room::Calibration(), &error);
     dots_ = View<LhsDots>(LHS_DOTS_NAME);
     state_ = View<LhsRoom>(LHS_ROOM_NAME);
     if (!Check(dots_ && dots_->head.magic == LHS_DOTS_MAGIC && !dots_->n, "the camera view's shared memory is there, and empty")) return;
     if (!Check(state_ && state_->magic == LHS_ROOM_MAGIC, "the base stations' shared memory is there")) return;
-    sync_.SetChannels(Channels(stations_));
-
     const double end = kStart + setup_.length;
     double next_pose = kStart, next_tick = kStart, next_frame = kStart + 1;
     for (double now = kStart; now < end; now += 0.001) {
       if (now >= next_pose) {
         next_pose += 1 / 90.;
         const Pose head = walk_.At(now);
-        sync_.OnHmdPose(now, ToQuat(head.R), head.p);
+        engine_.OnHeadPose(now, ToQuat(head.R), head.p);
         // a tracker on a foot: where that ends up tells two ways the room could fit apart
-        sync_.OnBodyPose(3, now, room::Rx(Tilt(now)) * room::Space()(head.p + head.R * V3{0.05, -1.45, 0.1}));
+        engine_.OnBodyPose(3, now, room::Rx(Tilt(now)) * room::Space()(head.p + head.R * V3{0.05, -1.45, 0.1}));
       }
       if (now >= next_tick) {
         next_tick += 0.05;
@@ -160,10 +159,11 @@ class DriverTest {
   }
 
  private:
-  static void Log(const std::string &s) { test::Note("%s", s.c_str()); }
-  static SyncConfig Config() {
-    SyncConfig c;
-    c.dir = test::Dir();
+  void OnEvent(const Event &e) override { test::Note("%6.1f  %s", e.t - kStart, FormatEvent(e).c_str()); }
+  static Engine::Config Config() {
+    Engine::Config c;
+    c.data_dir = test::Dir();
+    c.per_headset_state = false;
     return c;
   }
 
@@ -189,19 +189,43 @@ class DriverTest {
       openhouse_->Publish(raw, now);
       for (auto &s : raw) s.second.first.x += 0.5;
     }
-    room_.Update(sync_, raw, now);
-    sync_.SetStationsRaw(raw);
+    UseStations(raw, now);
   }
+
+  // as the service does: OpenHouse's room if there is one, else SteamVR's own list; the engine knows them by an id
+  void UseStations(const room::Raw &raw, double now) {
+    StationSnapshot used;
+    if (!room_->Read(now, used)) {
+      used = StationSnapshot();
+      for (auto &s : raw) {
+        StationPose at;
+        at.serial = s.first, at.p = s.second.first, at.R = s.second.second;
+        used.stations.push_back(at);
+      }
+    }
+    const auto channels = Channels(stations_);
+    serials_.clear();
+    for (StationPose &s : used.stations) {
+      s.channel = channels.at(s.serial);
+      s.generation = s.channel ? Generation::V2 : Generation::V1;
+      const std::string id = DeviceId(s.serial);
+      serials_[id] = s.serial;
+      s.serial = id;
+    }
+    engine_.SetStations(used);
+    used_ = used;
+  }
+  void Dashboard(double now) { dashboard_->OnTick(now, engine_, link_, used_, serials_); }
 
   void Tick(double now) {
     UpdateStations(now);
     const double s = now - kStart;
     if (settled_after_ < 0 && state_->settled) settled_after_ = s;
-    if (openhouse_ && s < openhouse_->due() - 0.1) used_too_early_ = sync_.spots().used;
+    if (openhouse_ && s < openhouse_->due() - 0.1) used_too_early_ = engine_.Spots().used;
     if (used_at_first_ < 0 && s > 4) used_at_first_ = Used();
-    sync_.OnPing(now - 0.002, now, now - 0.001 - room::kHeadsetClock);
-    sync_.Tick(now);
-    lhs::Tick(now, sync_, link_, [] {});
+    engine_.OnClockSample(now - 0.002, now, now - 0.001 - room::kHeadsetClock);
+    engine_.Tick(now);
+    Dashboard(now);
     if (aligned_at_ < 0 && dots_->head.aligned) aligned_at_ = now;
   }
 
@@ -226,8 +250,9 @@ class DriverTest {
       if (random_.Chance(.5)) add({-2.4, 1.9, 0.7}, LHS_DOT_LIGHT, -1, 8, 255);
       if (random_.Chance(.5)) add({0.3, 2.5, 2.4}, LHS_DOT_DIM, -1, 6, 120);
       const std::string line = picture.Line(number_, t);
-      lhs::OnLine(now, line);
-      sync_.OnLine(now, line.c_str());
+      dashboard_->OnLine(now, line);
+      CameraFrame frame;
+      if (ParseFrame(line.c_str(), frame)) engine_.OnCameraFrame(now, frame);
       ReadSpots(now, cam, truth);
     }
     number_++;
@@ -238,7 +263,7 @@ class DriverTest {
     for (; read_ < dots_->n; read_++) {
       const LhsDot &dot = dots_->ring[read_ % LHS_DOTS_RING];
       lower_ += dot.cam < 2;
-      stray_ += dot.cam != cam || dot.t != now;
+      stray_ += dot.cam != cam || std::fabs(dot.t - now) > 1e-6;
       if (aligned_at_ < 0 || now < aligned_at_ + 30) continue;
       for (const Truth &real : truth) {
         if (real.x10 != dot.x10 || real.y10 != dot.y10) continue;
@@ -292,7 +317,8 @@ class DriverTest {
     const auto pass = [&](double secs) {
       for (const double end = now + secs; now < end; now += 0.05) {
         UpdateStations(now);
-        sync_.Tick(now);
+        engine_.Tick(now);
+        Dashboard(now);
       }
     };
     bumped_ = true;
@@ -302,15 +328,9 @@ class DriverTest {
     Check(state_->settled && state_->nst == (int)stations_.size(), "...and counts again once it holds still");
     openhouse_->SetRoom("room-2");
     pass(1);
-    char id[64] = "";
-    if (FILE *f = fopen((test::Dir() + "/openhouse_room").c_str(), "r")) {
-      fgets(id, sizeof id, f);
-      fclose(f);
-    }
-    Check(!strcmp(id, "room-2\n"), "another room is remembered");
-    Check(!sync_.GetStatus(now).locked, "...and the alignment starts over");
-    room::Raw raw = Stations(now);
-    room_.Update(sync_, raw, now + 12);
+    Check(!strcmp(state_->room, "room-2") && !engine_.GetStatus(now).locked, "in another room, the alignment starts over");
+    UseStations(Stations(now), now + 12);
+    Dashboard(now + 12);
     Check(state_->source == LHS_ROOM_STEAMVR && state_->settled, "OpenHouse is gone: back to SteamVR's base stations");
   }
 
@@ -318,9 +338,12 @@ class DriverTest {
   SteamVR steamvr_;
   room::Random random_;
   room::Walk walk_;
-  Sync sync_;
-  HeadsetLink link_;
-  OpenhouseRoom room_;
+  Engine engine_;
+  std::unique_ptr<ServiceExtension> dashboard_;
+  std::unique_ptr<StationSource> room_;
+  LinkStatus link_;
+  StationSnapshot used_;
+  std::map<std::string, std::string> serials_;
   Optics optics_;
   std::unique_ptr<FakeOpenhouse> openhouse_;
   std::vector<Station> stations_;

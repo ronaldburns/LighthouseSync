@@ -2,6 +2,8 @@
 
 #include <cmath>
 
+#include "core/engine/constants.h"
+
 namespace lhsync {
 
 bool PlausiblePose(V3 p, const Quat &q) {
@@ -9,10 +11,14 @@ bool PlausiblePose(V3 p, const Quat &q) {
   return std::isfinite(p.x + p.y + p.z) && std::isfinite(qq) && qq > 0.9 && qq < 1.1;
 }
 
-void SteamVrStations::Store(uint32_t index, V3 p, const Quat &q) {
-  if (index >= Devices::kMax) return;
+bool SteamVrStations::Store(uint32_t index, V3 p, const Quat &q) {
+  if (index >= Devices::kMax) return false;
+  double was[7];
+  const bool jumped = pose_[index].Read(was) && (norm(p - V3{was[0], was[1], was[2]}) > kStationJump ||
+                                                 QuatDeg(q, Quat{was[3], was[4], was[5], was[6]}) > kStationJumpDeg);
   const double v[7] = {p.x, p.y, p.z, q.w, q.x, q.y, q.z};
   pose_[index].Write(v);
+  return jumped;
 }
 
 void SteamVrStations::StoreRaw(const vr::TrackedDevicePose_t *poses, uint32_t count) {

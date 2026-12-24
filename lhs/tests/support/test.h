@@ -18,7 +18,7 @@ void KnownLimit(bool ok, const char *what, ...);
 // For whoever reads the log
 void Note(const char *what, ...);
 
-// An empty folder of this test's own. It's %LOCALAPPDATA% for the app's code too (isolate.h)
+// An empty folder of this test's own
 const std::string &Dir();
 
 // one for each file with tests
@@ -28,6 +28,5 @@ std::vector<Case> PoseTests();
 std::vector<Case> RecordingTests();
 std::vector<Case> OpenhouseLinkTests();
 std::vector<Case> HeadsetTests();
-std::vector<Case> ReaderTests();
 
 }  // namespace test

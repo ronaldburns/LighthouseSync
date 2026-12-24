@@ -37,6 +37,9 @@ constexpr double kBodyStepMax = 0.5;   // s. A step between two kept positions l
 // Frame timing and pose delay.
 constexpr double kLagFallback = 0.005;       // s. Poll lag taken off a frame time while the frame grid is unknown.
 constexpr double kPoseDelayArrival = 0.020;  // s. Pose delay with the arrival clock (recordings without round trips).
+// A station of the runtime that moved this much: the reference frame follows at once, not at the next step.
+constexpr double kStationJump = 0.002;     // m
+constexpr double kStationJumpDeg = 0.05;   // deg
 constexpr double kPoseDelayDefault = 0.015;  // s. Pose delay with the round-trip clock before one is learned.
 constexpr double kPoseWait = 0.1;  // s. A camera frame waits this long for the head pose after its pose time.
 

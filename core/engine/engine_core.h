@@ -154,6 +154,8 @@ class EngineCore {
   } fd_;
   bool OnFrame(double pc, const CameraFrame &frame);
   Transform TickStep(double now);
+  bool StationsJumped();
+  std::map<std::string, std::pair<V3, M3>> stepped_;  // the stations as frame_ last took them
   void DigestFrame();
   void DigestTick(double now, const Transform &out);
   CoreConfig cfg_;

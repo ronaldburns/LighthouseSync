@@ -7,8 +7,8 @@
 #include <atomic>
 #include <thread>
 
-#include "../src/dashboard/openhouse_link.h"
-#include "../src/dashboard/usb_dongles.h"
+#include "lhs/dashboard/openhouse_link.h"
+#include "lhs/dashboard/usb_dongles.h"
 #include "support/test.h"
 
 using namespace lhs;

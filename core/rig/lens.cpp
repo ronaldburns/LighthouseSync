@@ -109,14 +109,23 @@ bool CameraRig::Pose(int cam, M3 &R, V3 &t) const {
   return true;
 }
 
-bool CameraRig::InImage(int cam, V3 dc, double margin) const {
-  if (cam < 0 || cam >= kMaxCam || !cams[cam].valid || !(dc.z > 0.05)) return false;
-  const RigCamera &c = cams[cam];
+static bool OnImage(const RigCamera &c, V3 dc, double margin, double &x, double &y) {
+  if (!c.valid || !(dc.z > 0.05)) return false;
   const Lens &l = c.lens;
   double u, v;
   l.Distort(dc.x / dc.z, dc.y / dc.z, u, v);
-  double x = l.cx + l.fx * u / c.ir_scale, y = l.cy + l.fy * v / c.ir_scale;
+  x = l.cx + l.fx * u / c.ir_scale;
+  y = l.cy + l.fy * v / c.ir_scale;
   return x >= margin && y >= margin && x <= c.w - margin && y <= c.h - margin;
+}
+
+bool CameraRig::InImage(int cam, V3 dc, double margin) const {
+  double x, y;
+  return cam >= 0 && cam < kMaxCam && OnImage(cams[cam], dc, margin, x, y);
+}
+
+bool CameraRig::Pixel(int cam, V3 dc, double &x, double &y) const {
+  return cam >= 0 && cam < kMaxCam && OnImage(cams[cam], dc, 0, x, y);
 }
 
 std::string CameraRig::Unused() const {

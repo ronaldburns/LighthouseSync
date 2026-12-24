@@ -10,6 +10,7 @@
 #endif
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 
 #include "core/link/protocol.h"
@@ -200,6 +201,13 @@ void SteamVrHost::Stop() {
 
 bool SteamVrHost::Stations(StationSnapshot &out) { return stations_.Snapshot(devices_, out); }
 
+bool SteamVrHost::Wait(double s) {
+  std::unique_lock<std::mutex> g(jump_m_);
+  bool jumped = jump_.wait_for(g, std::chrono::duration<double>(s), [this] { return jumped_; });
+  jumped_ = false;
+  return jumped;
+}
+
 void SteamVrHost::Apply(const Transform &x, bool hide_unplaced) {
   slot_.Write(x, hide_unplaced);
   if (x.active) first_unplaced_.store(-1, std::memory_order_relaxed);
@@ -368,7 +376,11 @@ bool SteamVrHost::OnPose(uint32_t device, vr::DriverPose_t &pose) {
       V3 p;
       Quat q;
       RawPose(pose, &p, &q);
-      if (PlausiblePose(p, q)) stations_.Store(device, p, q);
+      if (PlausiblePose(p, q) && stations_.Store(device, p, q)) {
+        std::lock_guard<std::mutex> g(jump_m_);
+        jumped_ = true;
+        jump_.notify_one();
+      }
     }
   }
 

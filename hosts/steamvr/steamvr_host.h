@@ -1,6 +1,7 @@
 // SteamVrHost: the Host of the SteamVR driver.
 #pragma once
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <mutex>
 #include <string>
@@ -80,6 +81,7 @@ class SteamVrHost : public Host, public PoseTap::Sink {
   bool Start(HostPoseSink *sink, std::string *error) override;
   void Stop() override;
   bool Stations(StationSnapshot &out) override;
+  bool Wait(double s) override;
   void Apply(const Transform &x, bool hide_unplaced) override;
   std::vector<std::string> Warnings() override;
   HostStats Stats() override;
@@ -122,6 +124,9 @@ class SteamVrHost : public Host, public PoseTap::Sink {
   std::atomic<uint64_t> hmd_poses_{0}, lighthouse_poses_{0}, moved_{0}, hidden_{0};
   std::mutex m_;
   std::vector<std::string> warnings_;
+  std::mutex jump_m_;
+  std::condition_variable jump_;
+  bool jumped_ = false;  // under jump_m_: a base station jumped since the last Wait
 };
 
 }  // namespace lhsync
