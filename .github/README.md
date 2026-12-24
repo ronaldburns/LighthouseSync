@@ -54,7 +54,6 @@ LighthouseSync is for you if:
 - **You want your base stations to sleep when you stop playing.**
 - **You'd rather not keep up with new versions.** The Steam Frame updates itself, and the PC
   offers new versions with what changed.
-- **You want it in VR.** The dashboard is a page in SteamVR as well as a window on the desktop.
 
 LHSync is the original, and the better pick if you want the smaller program, its authors' own
 support, or **Linux**: it runs there with SteamVR, Monado and WiVRn, and LighthouseSync only runs
@@ -75,7 +74,7 @@ Compared with LHSync 2.0.0:
 | **When SteamVR moves a base station** | Trackers can be off for up to a second | Corrected in about 2 ms |
 | **When a Steam Frame's own tracking jumps** | The alignment follows jumps of 5 cm or more | It follows the small ones too |
 | **Lamps** | Told apart by size | By size, and on a Steam Frame with 2.0 base stations also by how often they're lit |
-| **Dashboard** | A window with four tabs | Six pages, and three more for developers, in a window and in SteamVR |
+| **Dashboard** | Four tabs, in a window and in SteamVR | Six pages, and three more for developers, in a window and in SteamVR |
 | **Trackers and controllers** | Not shown | Tracking over the last five minutes, battery, dongle, firmware and hardware |
 | **Dongles** | Not shown | Every one plugged in, whether it's working, and which devices use it |
 | **What the cameras see** | Only which base stations | Each light spot, what it's taken for, and where base stations should be |
