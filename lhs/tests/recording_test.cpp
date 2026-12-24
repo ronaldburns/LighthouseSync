@@ -6,6 +6,7 @@
 
 #include "core/engine/engine.h"
 #include "core/engine/recorder.h"
+#include "lhs/driver/src/old_state.h"
 #include "support/room.h"
 #include "support/test.h"
 
@@ -122,6 +123,32 @@ void ReplayFindsTheSame() {
   Check(worst < 0.02, "never more than %.1f cm off, from head to floor", worst * 100);
 }
 
+// After updating from 1.28, the driver knows what that had learned about a headset
+void OldHeadsets() {
+  const std::string old = test::Dir() + "\\QuestLHSync\\headsets\\Steam-Frame-", data = test::Dir() + "\\LHSync";
+  const std::string id = DeviceId("SERIAL1");
+  auto write = [&](const std::string &headset, const char *text) {
+    std::filesystem::create_directories(old + headset);
+    FILE *f = fopen((old + headset + "\\state.json").c_str(), "wb");
+    fputs(text, f);
+    fclose(f);
+  };
+  write(id, "{\n \"quest_stations\": {\n  \"LHB-AAAA0001\": [1.5, -0.25, 2.0],\n  \"LHB-AAAA0002\": [0.5, 1.0, -1.0]\n },\n"
+            " \"x\": [0.1, 1, 2, 3],\n \"pose_timing\": {\n  \"vrlink\": 0.00759\n },\n \"saved\": \"2026-12-22 07:47:20\"\n}\n");
+  write("broken", "{\"quest_stations\": {\"LHB");
+  Check(lhs::TakeOldHeadsets(data) == 1, "one headset comes along, and a broken file doesn't matter");
+  HeadsetState state;
+  const std::string path = HeadsetStatePath(data, HeadsetKey("Steam Frame", id));
+  Check(LoadHeadsetState(path, state, nullptr) == StateLoad::Ok, "its state is where the engine looks for it");
+  Check(state.pose_delay_s.size() == 1 && state.pose_delay_s["vrlink"] == 0.00759, "the camera timing learned with a streaming app");
+  const V3 at = state.stations[DeviceId("LHB-AAAA0001")];
+  Check(state.stations.size() == 2 && at.x == 1.5 && at.y == -0.25 && at.z == 2.0, "and where its base stations were");
+  state.pose_delay_s["vrlink"] = 0.005;
+  SaveHeadsetState(path, state, false);
+  Check(lhs::TakeOldHeadsets(data) == 0 && LoadHeadsetState(path, state, nullptr) == StateLoad::Ok && state.pose_delay_s["vrlink"] == 0.005,
+        "what's learned after that stays");
+}
+
 }  // namespace
 
-std::vector<test::Case> test::RecordingTests() { return {{"recording/replay", ReplayFindsTheSame}}; }
+std::vector<test::Case> test::RecordingTests() { return {{"recording/replay", ReplayFindsTheSame}, {"recording/from-1.28", OldHeadsets}}; }

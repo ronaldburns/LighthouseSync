@@ -4,13 +4,14 @@ Fix a tracker to the headset so that it can't move on it at all, and walk around
 Diagnostics page) is on. The tracker then tells where the headset really was, without the cameras. What comes out is how
 far off the alignment is at the headset. Whether the room is level doesn't show well there, so this doesn't tell.
 
-  python tests/accuracy.py <recording> --calib <camera calibration>
-  python tests/accuracy.py <recording> --calib <file> --replay <old qlhs_replay.exe> --replay <new qlhs_replay.exe>
-  python tests/accuracy.py --self-test      checks this script on made-up data with a known answer
+  python lhs/tests/accuracy.py <recording> --calib <camera calibration>
+  python lhs/tests/accuracy.py <recording> --calib <file> --replay <old> --replay <new>
+  python lhs/tests/accuracy.py --self-test      checks this script on made-up data with a known answer
 
-The recordings are in %LOCALAPPDATA%\\QuestLHSync\\recordings. The camera calibration is on the headset, and the PC keeps no
+The recordings are in %LOCALAPPDATA%\\LHSync\\recordings. The camera calibration is on the headset, and the PC keeps no
 copy: on a Steam Frame it's /persist/xrservice.json and /persist/device_config.json, so give both files, in this order.
-tests/run.py builds qlhs_replay.exe. To compare two versions of the alignment, build each and give both. Needs numpy and scipy, which the tests themselves don't.
+lhs/tests/run.py builds lhsync_replay.exe. To compare two versions of the alignment, build each and give both. Needs numpy
+and scipy, which the tests themselves don't.
 Recordings have your devices' serial numbers and your room in them: don't publish them.
 """
 import argparse
@@ -26,7 +27,7 @@ import numpy as np
 from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation, Slerp
 
-REPLAY = Path(__file__).resolve().parent.parent / "build" / "tests" / "qlhs_replay.exe"
+REPLAY = Path(__file__).resolve().parents[2] / "build" / "windows" / "bin" / "Release" / "lhsync_replay.exe"
 FIXED = 0.03  # m: a tracker that moves more than this against the headset isn't fixed to it
 
 
@@ -94,7 +95,7 @@ def fix(headset, seen):
 
 
 def measure(truth, transforms):
-    """transforms: rows of time (s), rotation (w x y z) and shift, as qlhs_replay --xf writes them"""
+    """transforms: rows of time (s), rotation (w x y z) and shift, as lhsync_replay --xf writes them"""
     _, t, places, wanted = truth
     if len(transforms) < 2:
         return None
@@ -117,17 +118,19 @@ def calibration(files):
     return json.dumps({"kind": "steam_frame", "xrservice": parts[0], "device_config": parts[1]})
 
 
-def replay(exe, recording, calib_text):
-    """The transforms the alignment gives on this recording, starting without anything saved"""
+def replay(exe, recording, calib_text, runs=1):
+    """The transforms the alignment gives on this recording: starting without anything saved, or with what the runs before
+    saved"""
     with tempfile.TemporaryDirectory() as folder:
         calib = Path(folder) / "calibration.json"
         calib.write_text(calib_text, encoding="utf-8")
         out = Path(folder) / "transforms.txt"
-        r = subprocess.run([str(exe), str(recording), "--calib", str(calib), "--dir", folder, "--pings", "--xf", str(out)],
-                           capture_output=True, text=True, errors="replace",
-                           creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0))
-        if r.returncode:
-            sys.exit(f"{exe} failed: {r.stderr.strip()}")
+        for _ in range(runs):
+            r = subprocess.run([str(exe), str(recording), "--legacy-calib", str(calib), "--dir", folder, "--learn-timing",
+                                "--xf", str(out)], capture_output=True, text=True, errors="replace",
+                               creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0))
+            if r.returncode:
+                sys.exit(f"{exe} failed: {r.stderr.strip()}")
         rows = [[float(v) for v in line.split()] for line in out.read_text().splitlines()]
     rows = np.array(rows).reshape(-1, 8)
     rows[:, 0] /= 1e9
@@ -185,7 +188,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("recording", nargs="?")
     parser.add_argument("--calib", nargs="+", help="the headset's camera calibration: one file, or a Steam Frame's two")
-    parser.add_argument("--replay", action="append", help="a qlhs_replay.exe; more than one to compare them")
+    parser.add_argument("--replay", action="append", help="an lhsync_replay.exe; more than one to compare them")
+    parser.add_argument("--again", action="store_true", help="start from the alignment and timing a first run saved")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
     if args.self_test:
@@ -197,9 +201,9 @@ def main():
     replays = [Path(p).resolve() for p in args.replay or [REPLAY]]
     for exe in replays:
         if not exe.exists():
-            sys.exit(f"{exe} isn't there. python tests/run.py --list builds it")
+            sys.exit(f"{exe} isn't there. python lhs/tests/run.py --list builds it")
     with ThreadPoolExecutor() as pool:
-        runs = [pool.submit(replay, exe, args.recording, calibration(args.calib)) for exe in replays]
+        runs = [pool.submit(replay, exe, args.recording, calibration(args.calib), 2 if args.again else 1) for exe in replays]
         headset, devices = load(args.recording)
         truth = find_truth(headset, devices)
         print(f"{headset.t[-1] - headset.t[0]:.0f} s of walking; the tracker on the headset fits it to {truth[0] * 1000:.0f} mm\n")

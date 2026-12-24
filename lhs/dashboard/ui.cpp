@@ -1430,7 +1430,8 @@ void PageSettings(Model &m, View &v, Actions &a) {
               drv);
   CardEnd();
 
-  if (x.relay || x.relay_part != LHS_RELAY_NONE) {
+  // not before the headset has this PC's key, which only LHSync's own app can give it so far
+  if (x.relay || x.relay_part > LHS_RELAY_NO_KEY) {
     CardBegin(W);
     CardTitle("Controllers");
     Gap(4);

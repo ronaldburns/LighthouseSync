@@ -28,6 +28,7 @@
 #include "lhs/common/lhs_room.h"
 #include "hosts/steamvr/openvr_sdk.h"
 #include "lhs/common/qlhs_status.h"
+#include "lhs/driver/src/old_state.h"
 #include "platform/paths.h"
 #include "platform/shared_memory.h"
 #include "service/headset_link.h"
@@ -147,7 +148,8 @@ class Dashboard : public ServiceExtension {
     TakeOldSettings();
   }
 
-  void OnStart(Engine &engine, const std::string &) override {
+  void OnStart(Engine &engine, const std::string &data_dir) override {
+    lhs::TakeOldHeadsets(data_dir);  // the engine reads them once it knows the headset
     if (dots_) engine.SetOnDots([this](const DotFrame &f) { OnDots(f); });
   }
 
