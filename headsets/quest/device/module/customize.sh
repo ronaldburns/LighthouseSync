@@ -1,11 +1,13 @@
-# LHSync module installation. lhsight reads the tracking cameras of a Quest Pro, Quest 3, Quest 3S or Quest 2.
+# LHSync module installation. lhsight reads the tracking cameras of a Quest Pro, Quest 3, Quest 3S, Quest 2 or
+# Quest 1.
 DEV=$(getprop ro.product.device)
 case "$DEV" in
   seacliff*) ui_print "- Quest Pro ($DEV)" ;;
   eureka*) ui_print "- Quest 3 ($DEV)" ;;
   panther*) ui_print "- Quest 3S ($DEV)" ;;
   hollywood*) ui_print "- Quest 2 ($DEV)" ;;
-  *) ui_print "! $DEV is not a Quest Pro, Quest 3, Quest 3S or Quest 2: the driver's log shows which cameras lhsight finds" ;;
+  monterey*) ui_print "- Quest 1 ($DEV)" ;;
+  *) ui_print "! $DEV is not a Quest Pro, Quest 3, Quest 3S, Quest 2 or Quest 1: the driver's log shows which cameras lhsight finds" ;;
 esac
 # The QuestLHSync module (id questlhsync) is removed at the next reboot.
 OLD=/data/adb/modules/questlhsync

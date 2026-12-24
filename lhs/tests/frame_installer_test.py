@@ -1,6 +1,6 @@
 """The Steam Frame's installer app (lhs/frame-installer), without its window, a headset or a network.
 
-  python tests/frame_installer_test.py
+  python lhs/tests/frame_installer_test.py
 """
 import hashlib
 import io
@@ -12,7 +12,7 @@ import tempfile
 import xml.etree.ElementTree as xml
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lhs", "frame-installer"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "frame-installer"))
 import build  # noqa: E402
 import headset  # noqa: E402
 

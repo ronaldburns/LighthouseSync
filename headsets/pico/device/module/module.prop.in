@@ -1,0 +1,6 @@
+id=lhsync
+name=LHSync (Pico 4)
+version=v@VERSION@
+versionCode=@CODE@
+author=CreoleVR, Pico 4 port by UbootVRC
+description=Lets SteamVR keep lighthouse trackers, controllers and base stations aligned to the Pico 4's own tracking. Serves the tracking cameras' view of the base stations' laser flashes on the local network (TCP 47280, discovery UDP 47281) to LHSync on the PC. The cameras are read inside pvrtrackingservice with Frida only while a PC is connected; nothing on disk is patched.

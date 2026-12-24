@@ -1,4 +1,4 @@
-// The camera reader of the Quests and the Pico 4 (magisk/src/lhsight.c), on made-up pictures. A headset takes long and
+// The camera readers of the Quests and the Pico 4 (lhsight.c in headsets/quest/device and headsets/pico/device), on made-up pictures. A headset takes long and
 // short exposures in turns, and base stations only show well in one kind. The reader has to find each new picture in the
 // cameras' memory, tell which kind it is, and find the spots in it.
 #include <algorithm>
@@ -63,31 +63,31 @@ class ReaderTest {
   explicit ReaderTest(const Setup &setup) : setup_(setup), random_(1) {}
 
   void Run() {
-    Check(reader_state_size() <= 16384, "its state fits what lhsight.js sets aside (%u bytes)", reader_state_size());
+    const reader &reader = setup_.bytes == 2 ? pico_reader : quest_reader;
+    Check(reader.state_size <= 16384, "its state fits what lhsight.js sets aside (%u bytes)", reader.state_size);
     std::vector<uint8_t> scratch(kWidth * kHeight * 2);
     std::vector<uint16_t> cells(kWidth / 16 * kHeight / 16);
     std::vector<int> labels(cells.size());
     std::vector<char> out(1 << 20);
-    reader_set_bufs(scratch.data(), cells.data(), labels.data(), out.data(), 64);
-    reader_set_pairs(setup_.bytes == 2);
-    reader_set_hdr(setup_.header);
-    reader_reset_slots();
+    reader.set_bufs(scratch.data(), cells.data(), labels.data(), out.data(), 64);
+    reader.set_header(setup_.header);
+    reader.reset_slots();
     Camera cameras[kCameras];
     for (int c = 0; c < kCameras; c++) {
       cameras[c].ring.assign(setup_.buffers, std::vector<uint8_t>(Header() + kWidth * kHeight * setup_.bytes));
       cameras[c].next = c * 0.0003;
-      for (auto &buffer : cameras[c].ring) reader_add_slot(buffer.data() + Header(), kWidth, kHeight, kFirstCamera + c, setup_.bytes);
+      for (auto &buffer : cameras[c].ring) reader.add_slot(buffer.data() + Header(), kWidth, kHeight, kFirstCamera + c, setup_.bytes);
     }
-    reader_prime();
+    reader.prime();
     const uint64_t start = reader_clock;
     std::string text;
     std::vector<char> some(1 << 16);
     for (double now; (now = (reader_clock - start) / 1e9) < kLength;) {
       for (Camera &c : cameras) Take(c, now);
-      reader_poll();
-      for (int n; (n = reader_drain(some.data(), (int)some.size())) > 0;) text.append(some.data(), n);
+      reader.poll();
+      for (int n; (n = reader.drain(some.data(), (int)some.size())) > 0;) text.append(some.data(), n);
       // as lhsight.js waits; a real one also comes back late now and then
-      reader_clock += (uint64_t)(std::max(1000, reader_idle_us()) + random_(0, 400)) * 1000;
+      reader_clock += (uint64_t)(std::max(1000, reader.idle_us()) + random_(0, 400)) * 1000;
     }
     for (int c = 0; c < kCameras; c++) Compare(cameras[c], kFirstCamera + c, text, start / 1e9);
   }

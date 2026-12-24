@@ -45,12 +45,14 @@ add_dependencies(lighthousesync driver_lhsync lighthousesync_dashboard)
 
 # lhs_tests: LighthouseSync's tests (lhs/tests/run.py runs them)
 if(LHSYNC_BUILD_TESTS AND LHSYNC_BUILD_TOOLS)
-  file(GLOB _tests CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/tests/support/*.cpp")
+  file(GLOB _tests CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/tests/support/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/support/*.c")
   add_executable(lhs_tests ${_tests}
     "${CMAKE_CURRENT_SOURCE_DIR}/driver/src/lhs_extension.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/dashboard/openhouse_link_win.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/dashboard/usb_dongles_win.cpp")
-  target_include_directories(lhs_tests PRIVATE "${CMAKE_SOURCE_DIR}/third_party/openvr/headers")
-  target_compile_options(lhs_tests PRIVATE /W3 "/FI${CMAKE_CURRENT_SOURCE_DIR}/tests/support/isolate.h")
+  target_include_directories(lhs_tests PRIVATE "${CMAKE_SOURCE_DIR}/third_party/openvr/headers" "${CMAKE_SOURCE_DIR}/headsets/common")
+  target_compile_options(lhs_tests PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/W3> $<$<COMPILE_LANGUAGE:C>:/W0>
+    "/FI${CMAKE_CURRENT_SOURCE_DIR}/tests/support/isolate.h")
   target_link_libraries(lhs_tests PRIVATE lhsync_steamvr_host lhsync_service lhsync_fake_headset_lib winmm setupapi cfgmgr32)
   add_dependencies(lhs_tests lhsync_replay)
 endif()

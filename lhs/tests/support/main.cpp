@@ -48,7 +48,7 @@ const std::string &Dir() { return g_dir; }
 
 int main(int argc, char **argv) {
   std::vector<test::Case> all;
-  for (auto group : {test::AlignmentTests, test::DriverTests, test::PoseTests, test::RecordingTests, test::OpenhouseLinkTests, test::HeadsetTests})
+  for (auto group : {test::AlignmentTests, test::DriverTests, test::PoseTests, test::RecordingTests, test::OpenhouseLinkTests, test::HeadsetTests, test::ReaderTests})
     for (auto &c : group()) all.push_back(std::move(c));
   if (argc == 2 && !strcmp(argv[1], "--list")) {
     for (auto &c : all) printf("%s\n", c.name.c_str());

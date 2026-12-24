@@ -1,4 +1,4 @@
-// lhsyncd's Pico 4 side (src/headset/headset.h): Android properties (through getprop: this lhsyncd is a static musl
+// lhsyncd's Pico 4 side (headsets/common/headset.h): Android properties (through getprop: this lhsyncd is a static musl
 // binary, built without the NDK), the factory camera calibration in /mnt/vendor/persist/pvr/mav0 (Kalibr-style
 // sensor.yaml per camera: omnidirectional model + radtan distortion, extrinsics against the IMU), and lhsight as a
 // Frida script (frida-inject + lhsight.js, the headset's cameras filled in) inside pvrtrackingservice: it reads the
@@ -22,12 +22,12 @@
 #include "headset.h"
 
 #define TRACKER "pvrtrackingservice"
-#define RUNDIR "/dev/.questlhsync"
+#define RUNDIR "/dev/.lhsync"
 #define LOGFILE RUNDIR "/lhsyncd.log"
 #define PAGE 4096
 
 const char *const hs_capture_name = "frida";
-static const char *moddir = "/data/adb/modules/questlhsync";
+static const char *moddir = "/data/adb/modules/lhsync";
 static const char *const mav0_dirs[] = {"/mnt/vendor/persist/pvr/mav0", "/data/misc/pxr/persist/pvr/mav0"};
 
 void hs_log(const char *line) {
@@ -142,7 +142,21 @@ static int load_cams(struct cam *c, int max, const char **dir_used) {
   return 0;
 }
 
-int hs_calibration(char **data, size_t *len, char *name, size_t n) {
+int hs_self_check(char *msg, size_t n) {
+  if (n) msg[0] = 0;
+  return 0;
+}
+
+const char *hs_updater(void) { return NULL; }  // Magisk updates the module
+
+const char *hs_relay_key(void) { return NULL; }
+
+void hs_relay_line(const char *line, size_t len) { (void)line, (void)len; }
+
+void hs_relay_end(void) {}
+
+int hs_calibration(char **data, size_t *len, char *name, size_t n, const char *use) {
+  (void)use;  // this reader writes no U line
   struct cam c[8];
   const char *dir = "";
   int nc = load_cams(c, 8, &dir);

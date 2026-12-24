@@ -11,6 +11,10 @@
 #define SF_PH_GAP_NS 75000000ull     /* 75 ms between frames: the held place is dropped */
 #define SF_EM_TAU 8                  /* frames of a running mean */
 #define SF_EM_WARM 10                /* frames before the odd-place test runs */
+#define SF_E2_TAU 16                 /* frames of a running mean of an even alternation */
+#define SF_E2_WARM 24                /* frames before it counts */
+#define SF_E2_PCT 3                  /* its short frame is over this many percent darker */
+#define SF_SETTLE_NS 6000000000ull   /* 6 s after a pause: no place is held, as one learned from the start-up would stick */
 
 struct sf_state {
   unsigned long long ft[SF_HIST]; /* found times, ns; frame i at ft[i % SF_HIST] */
@@ -22,6 +26,8 @@ struct sf_state {
   int cyes, cno;                  /* strict frames the cycle test named short, and long */
   int ph, phn;                    /* held place (k % 3) and its net votes */
   int em[3], nem;                 /* running mean x 10 per place, and frames in them */
+  int e2[2], n2, hold2;           /* per k % 2: running mean x 10; frames in them; the darker place + 1 */
+  unsigned long long settle;      /* ns; no place is held until then */
 };
 
 /* Found time of frame i relative to t, us. */
@@ -44,7 +50,8 @@ static int sf_cycle_short(const struct sf_state *s) {
 }
 
 static int short_frame(struct sf_state *s, unsigned long long t, int mean) {
-  if (s->last_t && t - s->last_t > SF_PH_GAP_NS) s->phn = 0;
+  if (s->last_t && t - s->last_t > SF_PH_GAP_NS) s->phn = s->n2 = s->hold2 = 0;
+  if (s->last_t && t - s->last_t >= SF_PAUSE_NS) s->settle = t + SF_SETTLE_NS;
   if (s->nft && t - s->ft[(s->nft - 1) % SF_HIST] >= SF_PAUSE_NS) s->nft = 0;
   s->ft[s->nft % SF_HIST] = t;
   s->nft++;
@@ -84,6 +91,21 @@ static int short_frame(struct sf_state *s, unsigned long long t, int mean) {
   }
   if (oddp >= 0) cyc = -1;
 
+  /* An even long-short alternation (Quest Pro side cameras at 60 fps with newer software, in a lit room: the short frame
+   * is only 3 to 20 % darker): the darker place is the short one's, held while the two look alike. */
+  int p2 = (int)(k & 1), place2 = -1;
+  if (s->n2 < 2) s->e2[p2] = mean;
+  else s->e2[p2] += (mean - s->e2[p2]) / SF_E2_TAU;
+  if (s->n2 < 1000000) s->n2++;
+  if (oddp < 0 && cyc < 0) {
+    int x = s->e2[0], y = s->e2[1], hi = x > y ? x : y, lw = x < y ? x : y;
+    if (s->n2 >= SF_E2_WARM && lw * 100 < hi * (100 - SF_E2_PCT)) {
+      s->hold2 = (x < y ? 0 : 1) + 1;
+      s->phn = 0; /* an even alternation has no k % 3 place */
+    }
+    if (s->hold2) place2 = p2 == s->hold2 - 1;
+  }
+
   /* Votes for the held place: strict frames, cycle-test short frames, frames at the odd place. */
   if (strict || cyc == 1 || oddp == p) {
     if (s->phn > 0 && s->ph != p) s->phn -= SF_PH_MISS;
@@ -96,8 +118,13 @@ static int short_frame(struct sf_state *s, unsigned long long t, int mean) {
       s->phn = 1;
     }
   }
+  if (t < s->settle) {
+    s->phn = s->n2 = s->hold2 = 0;
+    place2 = -1;
+  }
   int place = oddp >= 0 ? p == oddp : s->phn >= SF_PH_LOCK ? p == s->ph : -1;
   return strict || (place >= 0 ? place
+                    : place2 >= 0 ? place2
                     : cyc >= 0 ? cyc
                                : alt && s->nostrict >= 60 && s->nalt * 4 >= s->nostrict);
 }

@@ -24,6 +24,8 @@ struct st {
   u64 scan_ns; u32 nscan;
   u64 due[MAXC]; u32 npoll;                    // per camera: when to look for the next frame (ns, 0: every poll)
   int adj[MAXC], late[MAXC], slept;            // per camera: extra lead (us), frame found already there on wake-up
+  int hdr;                                     // Quest 1: a row of sensor data precedes each image
+  int pe1[MAXC], pe2[MAXC];                    // the exposures in the last two of them
 };
 typedef char st_fits_state_bytes[sizeof(struct st) <= STATE_BYTES ? 1 : -1];
 extern struct st S;
@@ -33,6 +35,13 @@ void set_bufs(u8 *scratch, u16 *cells, int *lab, char *out, int thr) {
   S.out = out; S.head = S.tail = 0; S.thr = thr;
 }
 void reset_slots(void) { S.nslots = 0; }
+void set_hdr(int on) { S.hdr = on; }
+// What a buffer holds, sampled; 0 when it is all zeros.
+u32 region_hash(const u8 *p, u32 n) {
+  u32 step = n / 61, h = 2166136261u, any = 0;
+  for (u32 o = step / 2; o < n; o += step) { h ^= p[o]; h *= 16777619u; any |= p[o]; }
+  return any ? h : 0;
+}
 void add_slot(u8 *p, int w, int h, int cam) {
   int i = S.nslots++; S.slot[i] = p; S.sw[i] = w; S.sh[i] = h; S.cam[i] = cam; S.pend[i] = 0;
 }
@@ -101,6 +110,14 @@ static void frame(int i, u64 t) {
   u32 n = (u32)(w * h);
   int mean = smean(S.slot[i], n);
   int is_short = short_frame(&S.sf[c], t, mean);
+  // Quest 1: brightness misjudges its long-short alternation. The exposure in the row before the image tells, against the
+  // larger of the previous two in case frames are found out of order.
+  if (S.hdr) {
+    const u8 *hd = S.slot[i] - w;
+    int e = (hd[6] << 8) | hd[7], before = S.pe1[c] > S.pe2[c] ? S.pe1[c] : S.pe2[c];
+    is_short = e * 8 < before;
+    S.pe2[c] = S.pe1[c]; S.pe1[c] = e;
+  }
   predict(c, t);
   u32 k = S.sf[c].k - 1;
   char line[2400]; int L;

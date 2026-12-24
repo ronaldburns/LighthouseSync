@@ -1,6 +1,6 @@
-// How the camera reader (magisk/src/lhsight.js) finds each camera's pictures in the memory of the process it runs in.
+// How the camera readers (lhsight.js in headsets/quest/device and headsets/pico/device) find each camera's pictures in the memory of the process it runs in.
 // Frida runs it on a headset. Here Node.js does, with a made-up headset in place of Frida and Android:
-//   node tests/reader_buffers.js
+//   node lhs/tests/reader_buffers.js
 'use strict';
 const fs = require('fs'), path = require('path'), vm = require('vm');
 
@@ -10,7 +10,8 @@ function check(ok, what) {
   if (!ok) failed++;
 }
 
-const SOURCE = fs.readFileSync(path.join(__dirname, '..', 'magisk', 'src', 'lhsight.js'), 'utf8');
+const script = (headset) => fs.readFileSync(path.join(__dirname, '..', '..', 'headsets', headset, 'device', 'lhsight.js'), 'utf8');
+const QUEST = script('quest'), PICO = script('pico');
 
 // headset: { cameras: "id:w:h:scan...", device, pairs, maps(now): lines of /proc/self/maps, holds(address): what's in that
 // buffer (two addresses of one buffer hold the same) }. Runs the script for so many seconds of made-up time.
@@ -26,14 +27,14 @@ function run(headset, seconds) {
     usleep: (us) => { now += us / 1000; return 0; },
     clock_gettime: () => 0,
     reset_slots: () => { slots = []; },
-    add_slot: (p, w, h, cam, bytes) => { slots.push({ at: p.at, w, h, cam, bytes }); },
+    add_slot: (p, w, h, cam, bytes) => { slots.push({ at: p.at, w, h, cam, bytes: bytes || 1 }); },
     prime: () => { history.push({ s: (now - 1000000) / 1000, slots: slots.slice() }); },
     region_hash: (p) => headset.holds(p.at),
     poll: () => (slots.length && headset.taking((now - 1000000) / 1000) ? 1 : 0),
     idle_us: () => 5000, drain: () => 0, n_drop: () => 0, n_scan: () => 0, n_poll: () => 0, scan_ns: () => 0,
     set_bufs: () => {}, set_pairs: () => {}, set_hdr: () => {},
   };
-  const source = SOURCE.replace('@CSRC@', '').replace('@DUR@', '0').replace('@CAMS@', headset.cameras)
+  const source = (headset.pairs ? PICO : QUEST).replace('@CSRC@', '').replace('@DUR@', '0').replace('@CAMS@', headset.cameras)
       .replace('@PAIRS@', headset.pairs ? '1' : '@PAIRS@').replace('@DEVICE@', headset.device);
   vm.runInNewContext(source, {
     Process: { getModuleByName: () => ({ getExportByName: (n) => n }) },
