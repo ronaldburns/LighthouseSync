@@ -26,6 +26,14 @@ class PoseTiming {
   // Keeps the sightings of the last 120 s, at most 20000.
   void Record(double tg, V3 od, V3 dd, double hg, int cam, bool bright, double sr);
   const std::deque<Rec> &recs() const { return rec_; }
+  void Drop(const std::vector<SightingKey> &keys) {  // recent sightings that turn out to be a lamp's
+    for (const SightingKey &k : keys)
+      for (size_t j = rec_.size(); j-- > 0 && !(rec_[j].hg < k.g - 2);)
+        if (rec_[j].hg == k.g && rec_[j].cam == k.cam && rec_[j].sr == k.sr) {
+          rec_.erase(rec_.begin() + (long)j);
+          break;
+        }
+  }
   void DropBefore(double tg) {
     while (!rec_.empty() && rec_.front().tg < tg) rec_.pop_front();
   }

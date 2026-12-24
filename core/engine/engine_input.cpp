@@ -35,6 +35,7 @@ void EngineCore::HeadsetReset() {
   grid_ = FrameGrid(grid_periods_);
   grid_logged_.clear();
   waiting_.clear();
+  lamps_.Clear();
 }
 
 // Head samples on the headset's clock, mapped by the clock that maps the camera frames: samples and frames share one
@@ -197,6 +198,40 @@ bool EngineCore::OnFrame(double pc, const CameraFrame &frame) {
   return true;
 }
 
+// A spot's ray in the headset's space, and its solid angle.
+bool EngineCore::SpotRay(int cam, const Spot &b, V3 &o, V3 &d, double &sr) const {
+  V3 o1, d1, o2, d2;
+  if (!rig_.Ray(cam, b.x10 / 10.0 - 0.5, b.y10 / 10.0 - 0.5, o, d)) return false;
+  sr = 0;
+  if (rig_.Ray(cam, b.x10 / 10.0 + 0.5, b.y10 / 10.0 - 0.5, o1, d1) &&
+      rig_.Ray(cam, b.x10 / 10.0 - 0.5, b.y10 / 10.0 + 0.5, o2, d2))
+    sr = b.npx * norm(cross(d1 - d, d2 - d));
+  return true;
+}
+
+// lamp: 1 for each of f's spots that is a lamp's. Earlier ones that turn out to be are taken back.
+void EngineCore::FindLamps(const Shot &f, const M3 &R, V3 p, std::vector<char> &lamp) {
+  std::vector<V3> O, D;
+  std::vector<SightingKey> key, late;
+  std::vector<size_t> at;
+  std::vector<char> is;
+  for (size_t i = 0; i < f.bl.size(); i++) {
+    V3 o, d;
+    double sr;
+    if (f.bl[i].npx > traits_.blob_px_max || !SpotRay(f.cam, f.bl[i], o, d, sr)) continue;
+    O.push_back(p + R * o);
+    D.push_back(R * d);
+    key.push_back({f.cam, f.hg, (float)sr});
+    at.push_back(i);
+  }
+  lamps_.Frame(f.cam, f.t, O, D, key, is, late);
+  lamp.assign(f.bl.size(), 0);
+  for (size_t i = 0; i < at.size(); i++) lamp[at[i]] = is[i];
+  if (late.empty()) return;
+  solver_.Drop(late);
+  timing_.Drop(late);
+}
+
 void EngineCore::Use(const Shot &f) {
   const double t = f.t, hg = f.hg, grid_pc = f.grid_pc;
   const int cam = f.cam, nb = (int)f.bl.size();
@@ -205,7 +240,9 @@ void EngineCore::Use(const Shot &f) {
   M3 R; V3 p;
   double w;
   if (!poses_.At(t, R, p) || !poses_.Speed(t, w)) { spots_.other += nb; return; }
-  if (on_dots_) on_dots_({f.pc, cam, R, p, &rig_, traits_.blob_px_max, solver_.dot_size(), &bl, nullptr});
+  std::vector<char> lamp;
+  if (rotors_ && traits_.every_frame && have_lag) FindLamps(f, R, p, lamp);
+  if (on_dots_) on_dots_({f.pc, cam, R, p, &rig_, traits_.blob_px_max, solver_.dot_size(), &bl, &lamp});
   bool still = poses_.Still(t);
   {  // lamp spots against a still head pose (the frozen check)
     std::vector<std::pair<double, double>> big;
@@ -226,15 +263,12 @@ void EngineCore::Use(const Shot &f) {
   M3 Rc;
   V3 tc;
   if (have_lag && w <= kWmax && rig_.Pose(cam, Rc, tc)) solver_.AddFrame(t, hg, cam, p + R * tc, R * Rc);
-  for (const Spot &b : bl) {
-    int x10 = b.x10, y10 = b.y10, npx = b.npx;
-    if (npx > traits_.blob_px_max) { spots_.big++; continue; }
-    V3 o, d, o1, d1, o2, d2;
-    if (!rig_.Ray(cam, x10 / 10.0 - 0.5, y10 / 10.0 - 0.5, o, d)) { spots_.other++; continue; }
+  for (size_t i = 0; i < bl.size(); i++) {
+    const Spot &b = bl[i];
+    if (b.npx > traits_.blob_px_max || (i < lamp.size() && lamp[i])) { spots_.big++; continue; }
+    V3 o, d;
     double sr = 0;
-    if (rig_.Ray(cam, x10 / 10.0 + 0.5, y10 / 10.0 - 0.5, o1, d1) &&
-        rig_.Ray(cam, x10 / 10.0 - 0.5, y10 / 10.0 + 0.5, o2, d2))
-      sr = npx * norm(cross(d1 - d, d2 - d));
+    if (!SpotRay(cam, b, o, d, sr)) { spots_.other++; continue; }
     if (have_lag && cfg_.learn_timing) timing_.Record(grid_pc, o, d, hg, cam, b.peak >= kBright, sr);
     if (w > kWmax) { spots_.fast++; continue; }
     bool bright = b.peak >= kBright;

@@ -20,6 +20,7 @@
 #include "core/room/station.h"
 #include "core/solve/alignment.h"
 #include "core/solve/constants.h"
+#include "core/solve/lamps.h"
 #include "core/solve/rays.h"
 #include "core/util/event.h"
 
@@ -74,6 +75,7 @@ class Solver {
   void Replace(double from, const std::vector<double> &T, const std::vector<V3> &O, const std::vector<V3> &D,
                const std::vector<double> &G, const std::vector<int> &C, const std::vector<char> &B,
                const std::vector<float> &A);  // replaces the rays at or after from
+  void Drop(const std::vector<SightingKey> &keys);  // recent sightings that turn out to be a lamp's
   void SetStation(const std::string &serial, V3 p, const M3 &R);
   void SetChannel(const std::string &serial, int channel);
   void SetFramePeriod(double p) { frame_p_ = p; }  // s between short frames

@@ -82,6 +82,17 @@ void Solver::SetChannel(const std::string &serial, int channel) {
   ch_[serial] = channel;
 }
 
+void Solver::Drop(const std::vector<SightingKey> &keys) {
+  std::lock_guard<std::mutex> g(m_);
+  for (const SightingKey &k : keys)
+    for (size_t j = rt_.size(); j-- > 0 && !(rg_[j] < k.g - 2);) {
+      if (rg_[j] != k.g || rc_[j] != k.cam || ra_[j] != k.sr) continue;
+      rt_.erase(rt_.begin() + j); ro_.erase(ro_.begin() + j); rd_.erase(rd_.begin() + j); rg_.erase(rg_.begin() + j);
+      rc_.erase(rc_.begin() + j); rb_.erase(rb_.begin() + j); ra_.erase(ra_.begin() + j);
+      break;
+    }
+}
+
 void Solver::AddFrame(double t, double gt, int cam, V3 o, const M3 &R) {
   std::lock_guard<std::mutex> g(m_);
   frames_.push_back({t, gt, cam, o, R});

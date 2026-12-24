@@ -1043,6 +1043,12 @@ Transform EngineCore::TickStep(double now) {
       LeaveRoom();
     }
     for (auto &kv : chans) solver_.SetChannel(kv.first, kv.second);
+    bool rotors = !raw.empty();
+    for (auto &kv : raw) {
+      auto ch = chans.find(kv.first);
+      rotors = rotors && ch != chans.end() && RotorPeriod(ch->second) > 0;
+    }
+    rotors_ = rotors;
     if (!sfile_.loaded && !raw.empty()) {  // first run: the reference frame is pinned to the station nearest the origin
       auto best = raw.begin();
       for (auto it = raw.begin(); it != raw.end(); ++it)

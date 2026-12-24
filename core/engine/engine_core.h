@@ -218,6 +218,10 @@ class EngineCore {
   struct Shot { double pc, t, hg, grid_pc; int cam; bool have_lag; std::vector<Spot> bl; };
   std::deque<Shot> waiting_;
   void Use(const Shot &f);  // under net_
+  bool SpotRay(int cam, const Spot &b, V3 &o, V3 &d, double &sr) const;
+  void FindLamps(const Shot &f, const M3 &R, V3 p, std::vector<char> &lamp);
+  Lamps lamps_;             // under net_
+  std::atomic<bool> rotors_{false};  // every station is a 2.0 one with a known channel: Lamps can tell
   double still_since_ = -1;
   bool frozen_said_ = false;
   double rate_t_ = 0, cam_fps_ = 0, spot_rate_ = 0, sight_rate_ = 0;

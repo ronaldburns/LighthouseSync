@@ -119,6 +119,7 @@ bool Parse(const JVal &root, CameraRig &rig, RigTraits &traits, std::string *err
   traits = RigTraits();
   traits.exact_time = true;
   traits.dim_dots = true;
+  traits.every_frame = true;
   return true;
 }
 
