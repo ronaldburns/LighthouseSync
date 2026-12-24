@@ -89,7 +89,7 @@ Compared with LHSync 2.0.0:
 ### Measured, not guessed
 
 Changes to the tracking are tested on recordings from a real Steam Frame, with a tracker
-fixed to the headset to show where it really was. [112 tests](../lhs/tests/README.md) of ours, mostly in
+fixed to the headset to show where it really was. [119 tests](../lhs/tests/README.md) of ours, mostly in
 simulated rooms, and LHSync's own run before every release, and you can run them too.
 
 | | |

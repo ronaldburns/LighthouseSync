@@ -6,6 +6,8 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <numeric>
+#include <random>
 #include <unordered_map>
 
 #include "core/math/linalg.h"
@@ -134,6 +136,22 @@ static int SecondBest(const int *c, size_t K) {  // Score without the best stati
   return sum - best;
 }
 
+// The n hypotheses with the most support: without the best station within 1.5 deg (wide) and within INLIER, and at all
+// stations within INLIER (near: per station).
+static std::vector<X4> Best(const std::vector<X4> &H, const std::vector<int> &wide, const std::vector<int> &near, size_t K,
+                            size_t n) {
+  std::vector<std::pair<int, size_t>> by;
+  for (size_t i = 0; i < H.size(); i++) {
+    const int *c = &near[i * K];
+    by.push_back({-(wide[i] + SecondBest(c, K) + std::accumulate(c, c + K, 0)), i});
+  }
+  n = std::min(n, by.size());
+  std::partial_sort(by.begin(), by.begin() + n, by.end());
+  std::vector<X4> best;
+  for (size_t i = 0; i < n; i++) best.push_back(H[by[i].second]);
+  return best;
+}
+
 // The best hypothesis on the last ACQ_WIN s (ACQ_COLD s before the first alignment): bs thinned support, tight its
 // sightings within TIGHT_DEG.
 bool Solver::Acquire(double now, X4 &best, int &bs, int &tight) {
@@ -161,22 +179,23 @@ bool Solver::Acquire(double now, X4 &best, int &bs, int &tight) {
     sub.resize(ns);
     std::vector<int> c1;
     BatchSupport(H, S, Z, t, sub, 1.5, c1);
-    std::vector<size_t> ord(H.size());
-    for (size_t i = 0; i < ord.size(); i++) ord[i] = i;
-    size_t n1 = std::min<size_t>(40, ord.size());
-    std::partial_sort(ord.begin(), ord.begin() + n1, ord.end(),
-                      [&](size_t a, size_t b) { return SecondBest(&c1[a * K], K) > SecondBest(&c1[b * K], K); });
-    std::vector<X4> top;
-    for (size_t i = 0; i < n1; i++) top.push_back(H[ord[i]]);
+    // Within 1.5 deg, far more than 40 wrong hypotheses can have as much support as the right ones. So those near the
+    // most are told apart by what they explain within INLIER too.
+    int most = 0;
+    for (size_t i = 0; i < H.size(); i++) most = std::max(most, SecondBest(&c1[i * K], K));
+    std::vector<X4> close;
+    std::vector<int> wide;
+    for (size_t i = 0; i < H.size(); i++)
+      if (int n = SecondBest(&c1[i * K], K); n >= kAcqClose * most) { close.push_back(H[i]); wide.push_back(n); }
+    BatchSupport(close, S, Z, t, sub, INLIER, c1);
+    std::vector<X4> top = Best(close, wide, c1, K, 40);
     std::vector<int> every(t.size()), c2;
     for (size_t i = 0; i < every.size(); i++) every[i] = (int)i;
     BatchSupport(top, S, Z, t, every, 1.5, c2);
-    std::vector<size_t> o2(top.size());
-    for (size_t i = 0; i < o2.size(); i++) o2[i] = i;
-    size_t n2 = std::min<size_t>(5, o2.size());
-    std::partial_sort(o2.begin(), o2.begin() + n2, o2.end(),
-                      [&](size_t a, size_t b) { return SecondBest(&c2[a * K], K) > SecondBest(&c2[b * K], K); });
-    for (size_t i = 0; i < n2; i++) cand.push_back(top[o2[i]]);
+    wide.clear();
+    for (size_t i = 0; i < top.size(); i++) wide.push_back(SecondBest(&c2[i * K], K));
+    BatchSupport(top, S, Z, t, every, INLIER, c2);
+    for (const X4 &x : Best(top, wide, c2, K, 5)) cand.push_back(x);
   }
   bs = -1;
   int best_tight = -1;  // the best one's sightings within TIGHT_DEG at all stations together
@@ -211,11 +230,59 @@ bool Solver::Acquire(double now, X4 &best, int &bs, int &tight) {
   if (!have || (refusing && refused_sa_ > bs)) return false;  // Realign: another candidate needs the refused one's support
   CheckMirror(best, bs, S, Z, r, t, now);
   if (acq_wait_) return false;
+  if (!has_x_ && bs >= TIGHT_N && OneStation(best, S, Z, t)) return false;
   acq_x_ = best; has_acq_x_ = true;
   std::vector<int> c;
   Support(best, S, Z, t, TIGHT_DEG, c);
   tight = Score(c);
   return true;
+}
+
+bool Solver::OneStation(const X4 &x, const std::vector<V3> &S, const std::vector<V3> &Z, const Rays &t) {
+  Rays r;  // those near a station of x: a lamp elsewhere is one place too, and says nothing about x
+  std::vector<V3> P, Zq;
+  Predict(x, S, Z, P, Zq);
+  for (size_t i = 0; i < t.size(); i++) {
+    int k;
+    double off;
+    Nearest(P, Zq, t.O[i], t.D[i], k, off);
+    if (off > GATE || (!t.A.empty() && !FromStation(t.A[i], P[k], t.O[i], dot_))) continue;
+    r.T.push_back(t.T[i]); r.O.push_back(t.O[i]); r.D.push_back(t.D[i]);
+    if (!t.A.empty()) r.A.push_back(t.A[i]);
+  }
+  if (r.size() < 2) return false;
+  const auto sum = [&](double gate) {
+    std::vector<int> c;
+    Support(x, S, Z, r, gate, c);
+    return std::accumulate(c.begin(), c.end(), 0);
+  };
+  const int all = sum(INLIER), all_tight = sum(TIGHT_DEG);
+  const auto through = [&](V3 p, double gate) {
+    const double cg = std::cos(gate / kDeg);
+    int n = 0;
+    for (size_t i = 0; i < r.size(); i++) n += dot(p - r.O[i], r.D[i]) > cg * norm(p - r.O[i]);
+    return n;
+  };
+  std::mt19937 rng(1);
+  std::uniform_int_distribution<size_t> U(0, r.size() - 1);
+  for (int k = 0; k < kOneTries; k++) {  // the place where two of the sightings meet
+    const size_t i = U(rng), j = U(rng);
+    const V3 w = r.O[i] - r.O[j];
+    const double b = dot(r.D[i], r.D[j]), d = dot(r.D[i], w), e = dot(r.D[j], w), q = 1 - b * b;
+    if (q < kOneAngle) continue;
+    const double l = (b * e - d) / q, m = (e - b * d) / q;
+    if (!(l > 0.3 && m > 0.3 && l < 15 && m < 15)) continue;
+    const V3 p = (r.O[i] + r.D[i] * l + r.O[j] + r.D[j] * m) * 0.5;
+    if (through(p, INLIER) >= all && through(p, TIGHT_DEG) > kAcqTieTight * all_tight) {
+      if (now_one_) return true;
+      now_one_ = true;
+      emit_("align.one_station", {FNum("yaw_deg", x[0] * kDeg, 1), FInt("sightings", all), FInt("tight", all_tight),
+                                  FInt("one_sightings", through(p, INLIER)), FInt("one_tight", through(p, TIGHT_DEG))});
+      return true;
+    }
+  }
+  now_one_ = false;
+  return false;
 }
 
 bool Solver::OnLamp(const X4 &x, const Rays &r, std::string &which) const {

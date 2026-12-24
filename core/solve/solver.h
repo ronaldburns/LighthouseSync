@@ -170,6 +170,7 @@ class Solver {
   X4 refused_best_{};       // its alignment
   int refused_wins_ = 0;    // acquisitions without a fit in which a refused candidate had the support to take over
   bool acq_forced_ = false;  // the last acquisition replaced the current fit by the mirror check
+  bool now_one_ = false;     // said that one station alone explains the sightings
   bool acq_wait_ = false;    // the last acquisition's mirror tie waits for more evidence: no candidate
   double tie_since_ = -1;    // time of the first acquisition of the waiting mirror tie; -1: none
   bool acq_dim_ = false;  // the last acquisition used dim rays (Bright): it needs twice the support
@@ -209,6 +210,9 @@ class Solver {
   // The bright rays of r (kBright); all of r when under 5% of 200 or more rays are bright (starved).
   Rays Bright(const Rays &r) const;
   bool Acquire(double now, X4 &best, int &bs, int &tight);
+  // Whether one station alone, wherever it is, fits the sightings t near x's stations better
+  // than those do: then x split one station's sightings up.
+  bool OneStation(const X4 &x, const std::vector<V3> &S, const std::vector<V3> &Z, const Rays &t);
   void Regain(double now, int cur, int sa);
   int ThinnedScore(const X4 &x, double now);
   // 1: the lighthouse devices worn or held favour a, 2: b, 0: neither.

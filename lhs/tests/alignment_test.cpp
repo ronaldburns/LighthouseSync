@@ -17,6 +17,7 @@ enum Layout {
   kLow,     // the same, but none higher than 88 cm
   kCorner,  // three in the corners of a square: turned by 90 degrees, two of them fit again
   kSquare,  // four in the corners of a square: turned by 90 degrees, it's the same room
+  kThree,   // three, around someone who stays near the middle
 };
 
 struct Setup {
@@ -31,6 +32,7 @@ struct Setup {
   bool tracker = false;     // one's worn, on a foot. Only this tells a square room's four ways round apart
   int channel[4] = {9, 13, 6, 7};
   room::Headset headset = room::kSteamFrame;
+  double chance = 0;        // of a flash in any picture; 0: as the base stations' rotors turn
 };
 
 constexpr double kStart = 1000;
@@ -47,13 +49,16 @@ class Simulation {
     else shutter_.period = setup.frame, shutter_.exposure = setup.exposure;
     const V3 uneven[] = {{0, 2.2, 0}, {1.71, .88, -2.25}, {-.91, 2.07, -4.14}, {.5, .42, -4.11}},
              low[] = {{0, .7, 0}, {1.71, .88, -2.25}, {-.91, .5, -4.14}, {.5, .42, -4.11}},
-             square[] = {{-2.1, 2.3, -4.1}, {2.1, 2.2, -.1}, {2.0, 2.4, -4.2}, {-2.0, 2.3, 0}};
-    const V3 *places = setup.layout == kUneven ? uneven : setup.layout == kLow ? low : square;
-    for (int i = 0; i < (setup.layout == kCorner ? 3 : 4); i++) {
-      stations_.push_back({"LHB-AAAA000" + std::to_string(i + 1), places[i], setup.channel[i], {0, 1.1, -2.1}});
+             square[] = {{-2.1, 2.3, -4.1}, {2.1, 2.2, -.1}, {2.0, 2.4, -4.2}, {-2.0, 2.3, 0}},
+             three[] = {{-2.1, 2.3, -1.9}, {2.2, 2.2, 1.6}, {1.9, 2.4, -2.0}};
+    const bool middle = setup.layout == kThree;
+    const V3 *places = middle ? three : setup.layout == kUneven ? uneven : setup.layout == kLow ? low : square;
+    for (int i = 0; i < (setup.layout == kCorner || middle ? 3 : 4); i++) {
+      stations_.push_back({"LHB-AAAA000" + std::to_string(i + 1), places[i], setup.channel[i], {0, 1.1, middle ? 0 : -2.1}});
       stations_[i].Start(random_);
     }
-    walk_ = std::make_unique<room::Walk>(random_, V3{0, 1.62, -2.1}, V3{1.3, .12, 1.9});
+    walk_ = middle ? std::make_unique<room::Walk>(random_, V3{0, 1.6, 0}, V3{.9, .12, .8})
+                   : std::make_unique<room::Walk>(random_, V3{0, 1.62, -2.1}, V3{1.3, .12, 1.9});
     raw_ = InSpace(stations_, room::Space());
     for (auto &s : raw_) s.second = {Tilt() * s.second.first, Tilt() * s.second.second};
     sync_.SetChannels(Channels(stations_));
@@ -137,7 +142,7 @@ class Simulation {
   void Fill(room::Picture &picture, const Pose &head, double t) {
     const V3 eye = picture.eye();
     for (const Station &s : stations_) {
-      if (s.Lit(eye, t, shutter_.exposure) && random_.Chance(.9))
+      if (setup_.chance ? random_.Chance(setup_.chance) : s.Lit(eye, t, shutter_.exposure) && random_.Chance(.9))
         picture.Add(s.p, 5, random_.Chance(setup_.bright ? .85 : .05) ? 255 : (int)random_(60, 220));
       // the laser off a glossy floor
       if (setup_.clutter && s.Lit({eye.x, -eye.y, eye.z}, t, shutter_.exposure) && random_.Chance(.4))
@@ -194,6 +199,13 @@ const Setup kSetups[] = {
     {"lamps-quest-pro", 3, kUneven, 0, 0, 0, true, true, true, {9, 13, 6, 7}, room::kQuestPro},
     {"lamps-pico-4", 3, kUneven, 0, 0, 0, true, true, true, {9, 13, 6, 7}, room::kPico4},
 };
+// Walks that came out wrong up to 2.0.0 and 1.28.6, among hundreds that didn't: many wrong places had as much support as
+// the right one, and which were looked at more closely was left to chance...
+const Setup kTied{"tied", 0, kThree, 0, 1 / 30., 0.001, false, true, false, {1, 5, 9, 0}};
+const int kTiedSeeds[] = {17, 875};
+// ...or nearly every flash was one base station's, and two others could share them
+const Setup kShared{"shared", 0, kThree, 0, 1 / 30., 0.001, false, true, false, {1, 5, 9, 0}, room::kSteamFrame, .3};
+const int kSharedSeeds[] = {17, 76, 346};
 // From 1.5 to 2 degrees off level, the first alignment can be a wrong one. That's not far from real rooms: on two recorded
 // walks the cameras read up to 2.1 (and both aligned right)
 constexpr double kTooFar = 2;
@@ -254,6 +266,8 @@ std::vector<test::Case> test::AlignmentTests() {
   for (const Setup &setup : kSetups)
     for (int seed = 1; seed <= setup.seeds; seed++)
       cases.push_back({std::string("alignment/") + setup.name + "-" + std::to_string(seed), [&setup, seed] { NeverWrong(setup, seed); }});
+  for (int seed : kTiedSeeds) cases.push_back({"alignment/tied-" + std::to_string(seed), [seed] { NeverWrong(kTied, seed); }});
+  for (int seed : kSharedSeeds) cases.push_back({"alignment/shared-" + std::to_string(seed), [seed] { NeverWrong(kShared, seed); }});
   for (int seed = 1; seed <= 6; seed++) cases.push_back({"level/after-jumps-" + std::to_string(seed), [seed] { StaysLevel(seed); }});
   return cases;
 }

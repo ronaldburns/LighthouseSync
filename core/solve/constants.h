@@ -49,6 +49,9 @@ constexpr int kLampBeatMargin = 5;
 constexpr double kRefusedSayEvery = 60.0;  // s between align.candidate_refused events.
 constexpr size_t kStarvedMin = 200;   // rays. A room is starved with this many recent rays and under 1/kStarvedRatio bright.
 constexpr size_t kStarvedRatio = 20;
+constexpr double kAcqClose = 0.8;     // share of the most support within 1.5 deg that keeps a hypothesis in the running.
+constexpr int kOneTries = 300;         // places tried for one station that explains every sighting.
+constexpr double kOneAngle = 0.002;   // sin^2 of the least angle between two sightings that give a place.
 constexpr size_t kAcqMinRays = 30;    // bright rays an acquisition needs.
 // Of two acquisition candidates with the same score, the later one replaces the earlier one when its sightings within
 // TIGHT_DEG at all stations together exceed kAcqTieTight times the earlier one's.

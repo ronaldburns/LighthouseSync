@@ -21,7 +21,7 @@ it, what its cameras see, and a stand-in for SteamVR.
 
 | Tests | What they check |
 | --- | --- |
-| `alignment/` | The alignment in 72 simulated rooms with lamps, reflections and controllers, and with each kind of headset. It must never be wrong, must be there within a minute, and must stay |
+| `alignment/` | The alignment in 77 simulated rooms with lamps, reflections and controllers, and with each kind of headset. It must never be wrong, must be there within a minute, and must stay |
 | `level/` | The room must not tip when the headset's own tracking jumps |
 | `driver/` | The driver with SteamVR's lighthouse driver and with OpenHouse, with 2.0 and mixed base stations: what it tells the dashboard about each light spot, and that OpenHouse's room is only used once it's settled |
 | `headsets/` | Every headset's name, however it's spelled, and its calibration: where its cameras are, where they look, and through which lens |

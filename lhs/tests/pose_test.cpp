@@ -43,8 +43,8 @@ struct Host : SteamVrHost {
 
 class PoseTest : public EventSink {
  public:
-  // headset_system: "" for SteamVR without a headset
-  explicit PoseTest(const char *headset_system) : random_(1), walk_(random_, {0, 1.6, 0}, {.9, .12, .8}) {
+  // headset_system: "" for SteamVR without a headset. walk: which part of the walk it is, so it's the same one every time
+  explicit PoseTest(const char *headset_system, double walk = 0) : from_(walk - QpcNow()), random_(1), walk_(random_, {0, 1.6, 0}, {.9, .12, .8}) {
     timeBeginPeriod(1);
     SetPriorityClass(GetCurrentProcess(), NORMAL_PRIORITY_CLASS);  // ahead of the tests that needn't keep time
     const V3 places[3] = {{-2.1, 2.3, -1.9}, {2.2, 2.2, 1.6}, {1.9, 2.4, -2.0}};
@@ -92,7 +92,8 @@ class PoseTest : public EventSink {
     headset_.Stop();
   }
 
-  // placed: whether to wait until the driver has put the tracker in its place
+  // placed: whether to wait until the driver has put the tracker somewhere. It's hidden until then, and has to be right
+  // from the first moment
   bool Run(const Plan &plan, bool placed = true) {
     size_ = plan.size;
     std::atomic<bool> stop{false};
@@ -115,19 +116,19 @@ class PoseTest : public EventSink {
       if (now >= next_run) next_run = now + 1 / 90., devices_.Frame();
       if (now >= next_pose) {
         next_pose = now + 1 / 170.;
-        const Pose head = walk_.At(now), foot = {head.R, head.p + head.R * V3{0.05, -1.45, 0.1}};
+        const Pose head = walk_.At(from_ + now), foot = {head.R, head.p + head.R * V3{0.05, -1.45, 0.1}};
         wanted_ = jumped_at_ ? Jumped(foot).p : foot.p;
         Report(kHeadset, jumped_at_ ? Jumped(head) : head);
         Report(kTracker, {space_(foot.R), sent_ = space_(foot.p)});
       }
-      if (!since && now > start + 5 && !got_.empty() && got_.front().t < now - 1 && got_.back().t > now - 1 && Worst(now - 5, now) < 0.02) {
+      if (const size_t n = got_.size(); !since && n && now > start + 1 && got_[n - 1].t - (n > 1 ? got_[n - 2].t : start) > 1) {
         since = now;
-        test::Note("the tracker is in its place after %.0f s", since - start);
+        test::Note("the tracker is placed after %.0f s", since - start);
       }
     }
     stop = true;
     cameras.join();
-    return Check(since > 0, "the driver finds the tracker's place");
+    return Check(since > 0, "the driver finds a place for the tracker") && Check(!placed || Worst(since, since + 1) < 0.02, "...the right one (%.1f cm off at most)", Worst(since, since + 1) * 100);
   }
 
   // after each time SteamVR turned its space, the tracker is back within `most` s
@@ -198,7 +199,7 @@ class PoseTest : public EventSink {
 
   void TakePictures(double now, unsigned number, room::Random &random) {
     const double t = now - 0.004;
-    const Pose head = walk_.At(t - kExpoDefault);
+    const Pose head = walk_.At(from_ + t - kExpoDefault);
     for (int cam = 2; cam < 4; cam++) {
       room::Picture picture(optics_, cam, head, random);
       for (const room::Station &s : stations_)
@@ -207,6 +208,7 @@ class PoseTest : public EventSink {
     }
   }
 
+  const double from_;
   SteamVR steamvr_;
   room::Random random_;
   room::Walk walk_;
@@ -227,9 +229,10 @@ class PoseTest : public EventSink {
   long changed_ = 0;
 };
 
+// (each on a part of the walk that came out wrong once, by a meter or more)
 // SteamVR works its base stations' places out again now and then, and everything it tracks jumps along
 void SpaceTurns() {
-  static PoseTest t("vrlink");
+  static PoseTest t("vrlink", 1943);
   if (!t.Start()) return;
   if (t.Run({14, {1.31, 4.77, 8.12, 11.45}})) t.CheckTurns(0.1);
   t.Stop();
@@ -237,7 +240,7 @@ void SpaceTurns() {
 
 // The headset loses its place, or is recentered
 void HeadsetJumps() {
-  static PoseTest t("vrlink");
+  static PoseTest t("vrlink", 248);
   if (!t.Start()) return;
   if (t.Run({20, {}, 10})) t.CheckJump(1, 0.02);
   t.Stop();
@@ -245,7 +248,7 @@ void HeadsetJumps() {
 
 // It corrects its own tracking by a centimeter or two, which you feel as a small tug
 void HeadsetNudges() {
-  static PoseTest t("vrlink");
+  static PoseTest t("vrlink", 618);
   if (!t.Start()) return;
   if (t.Run({14, {}, 4, 0.12})) t.CheckJump(0.2, 0.003);
   t.Stop();
