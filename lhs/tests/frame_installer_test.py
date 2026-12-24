@@ -40,7 +40,7 @@ def what_it_says():
         ("an older version", headset.Status(version="v1.28.4", repo=headset.REPO, **frame), "v1.28.5", "", "LighthouseSync 1.28.5 is available", "Update to 1.28.5", True),
         ("the latest", headset.Status(version="v1.28.5", repo=headset.REPO, **frame), "v1.28.5", "", "LighthouseSync 1.28.5 is installed", "Install again", True),
         ("somebody's fork", headset.Status(version="v1.28.9", repo="some/fork", **frame), "v1.28.5", "", "LighthouseSync 1.28.9 is installed", "Install 1.28.5", True),
-        ("QuestLHSync", headset.Status(questlhsync=True, **frame), "v1.28.5", "", "Install LighthouseSync 1.28.5", "Install", True),
+        ("QuestLHSync", headset.Status(other="QuestLHSync", **frame), "v1.28.5", "", "Install LighthouseSync 1.28.5", "Install", True),
         ("no network", headset.Status(**frame), "", "couldn't reach GitHub", "Can't look for LighthouseSync", "Try again", False),
         ("no network, but installed", headset.Status(version="v1.28.4", **frame), "", "couldn't reach GitHub", "LighthouseSync 1.28.4 is installed", "Try again", True),
         ("not a Steam Frame", headset.Status(), "v1.28.5", "", "This isn't a Steam Frame", "", False),
@@ -74,12 +74,15 @@ def what_is_there():
         put("steamvr/bin/linuxarm64/vrpathreg", "#!/bin/sh\n")
         check(look() == headset.Status(frame=True), "a new Steam Frame")
         put(".config/systemd/user/questlhsync.service")
-        check(look() == headset.Status(frame=True, questlhsync=True), "...with QuestLHSync")
+        check(look() == headset.Status(frame=True, other="QuestLHSync"), "...with QuestLHSync")
         put(".local/share/questlhsync/lhs/version", "v1.28.4\n")
         put(".config/systemd/user/lighthousesync-update.service", "[Service]\nEnvironment=LHS_REPO=some/fork\n")
-        check(look() == headset.Status(True, "v1.28.4", False, "some/fork", False), "...with somebody's LighthouseSync, automatic updates off")
+        check(look() == headset.Status(True, "v1.28.4", "", "some/fork", False), "...with somebody's LighthouseSync, automatic updates off")
         put(".config/systemd/user/timers.target.wants/lighthousesync-update.timer")
         check(look().updates, "...and on")
+        put(".config/systemd/user/lhsync.service")
+        put(".local/share/lighthousesync/version", "v2.0.1\n")
+        check(look().version == "v2.0.1", "...and a newer one, in its new folder")
 
 
 class Answer(io.BytesIO):

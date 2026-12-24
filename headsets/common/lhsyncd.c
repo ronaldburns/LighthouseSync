@@ -34,6 +34,7 @@
 #define IDLE_STOP_S 5          /* s without a client: the reader is stopped */
 #define KILL_AFTER_S 3         /* s from SIGTERM to SIGKILL of the reader */
 #define RETRY_S 5              /* s until a capture start is tried again */
+#define RESET_MIN_S 30         /* s between restarts of the reader a client asks for */
 #define PEERS_EVERY_S 1.0      /* s between peer scans */
 #define RELAY_KEY_EVERY_S 1.0  /* s between looks at the relay key file */
 #define RELAY_NONCE_EVERY_S 1.0 /* s between the nonces of a client; a relay line is taken under the last two */
@@ -310,8 +311,8 @@ static pid_t child;
 static int child_fd = -1;
 static char cbuf[1 << 16];
 static size_t clen;
-static double kill_at, restart_at;
-static int failures;
+static double kill_at, restart_at, reset_at = -1e9;
+static int failures, resetting;
 
 static void start_capture(void) {
   restart_at = mono() + RETRY_S; /* 0 once the reader runs */
@@ -343,6 +344,15 @@ static void stop_capture(void) {
   if (child <= 0) return;
   kill(child, SIGTERM);
   kill_at = mono() + KILL_AFTER_S;
+}
+
+/* "R": the PC finds the reader stuck (service/reader_watch.h). At most once per RESET_MIN_S, whoever asks. */
+static void reset_capture(void) {
+  if (child <= 0 || kill_at || mono() - reset_at < RESET_MIN_S) return;
+  reset_at = mono();
+  resetting = 1;
+  say("I lhsyncd: restarting lhsight (the PC asked)");
+  stop_capture();
 }
 
 /* Reader output to the clients, whole lines. A line that is not a reader record goes out as "E <name>: <text>". A "U"
@@ -401,7 +411,11 @@ static void reap(void) {
     }
     child = 0;
     kill_at = 0;
-    if (ncl) {
+    int asked = resetting;
+    resetting = 0;
+    if (ncl && asked) {
+      restart_at = mono() + 0.5;
+    } else if (ncl) {
       failures++;
       double wait = failures < 3 ? 2 : failures < 6 ? 10 : 30;
       say("W lhsight exited (status %d), restarting in %.0f s", st, wait);
@@ -620,6 +634,9 @@ static void read_client(int i, double now) {
     } else if (ll_is_update_request(c->in + s)) {
       start_update();
       if (i >= ncl || cl[i].fd != fd) return; /* a line to the clients closed this one */
+    } else if (!strcmp(c->in + s, "R")) {
+      reset_capture();
+      if (i >= ncl || cl[i].fd != fd) return;
     } else if (relay_path && rl_is_relay_line(c->in + s)) {
       relay_line(c, c->in + s, j - s);
     }

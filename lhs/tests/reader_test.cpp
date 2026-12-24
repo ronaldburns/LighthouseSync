@@ -1,11 +1,12 @@
-// The camera readers of the Quests and the Pico 4 (lhsight.c in headsets/quest/device and headsets/pico/device), on made-up pictures. A headset takes long and
-// short exposures in turns, and base stations only show well in one kind. The reader has to find each new picture in the
+// The camera readers of the Quests and the Pico 4 (lhsight.c in headsets/quest/device and headsets/pico/device), on
+// made-up pictures. A headset takes long and short exposures in turns, and base stations only show well in one kind. The reader has to find each new picture in the
 // cameras' memory, tell which kind it is, and find the spots in it.
 #include <algorithm>
 #include <cmath>
 #include <string>
 #include <vector>
 
+#include "service/reader_watch.h"
 #include "support/reader.h"
 #include "support/room.h"
 #include "support/test.h"
@@ -173,10 +174,38 @@ class ReaderTest {
   room::Random random_;
 };
 
+// Four cameras at 30 frames/s for so many seconds; camera 2 goes silent when, and is back after the reader is started
+// again if that helps. Gives how often it was
+int Restarts(double seconds, double silent_from, bool others_too, bool helps, double *first) {
+  lhsync::ReaderWatch watch;
+  int restarts = 0;
+  bool silent = false;
+  for (double t = 100; t < 100 + seconds; t += 1 / 30.0) {
+    if (t - 100 > silent_from && !restarts) silent = true;
+    for (int cam = 0; cam < 4; cam++)
+      if (!silent || (cam != 2 && !others_too)) watch.Frame(cam, t);
+    if (int cam = watch.Stuck(t); cam >= 0) {
+      Check(cam == 2, "it's camera %d", cam);
+      if (!restarts++) *first = t - 100;
+      if (helps) silent = false;
+    }
+  }
+  return restarts;
+}
+
+void WatchTest() {
+  double at = 0;
+  Check(Restarts(300, 1e9, false, false, &at) == 0, "cameras that all send are left alone");
+  Check(Restarts(300, 100, false, true, &at) == 1 && at > 109 && at < 112, "one that goes silent: the reader starts again after %.0f s", at - 100);
+  Check(Restarts(300, 100, true, false, &at) == 0, "a headset that's asleep is left alone");
+  Check(Restarts(1200, 100, false, false, &at) <= lhsync::ReaderWatch::kResets, "a camera that stays silent doesn't keep the others from working");
+  Check(Restarts(300, 20, false, false, &at) == 0, "a camera that only sent at the start doesn't count");
+}
+
 }  // namespace
 
 std::vector<test::Case> test::ReaderTests() {
-  std::vector<Case> cases;
+  std::vector<Case> cases{{"reader/stuck-camera", WatchTest}};
   for (const Setup &setup : kSetups) cases.push_back({std::string("reader/") + setup.name, [&setup] { ReaderTest(setup).Run(); }});
   return cases;
 }

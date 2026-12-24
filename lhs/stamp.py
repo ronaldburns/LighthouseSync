@@ -1,12 +1,12 @@
-"""Stamps a LighthouseSync build: writes src/common/lhs_build.h (version, repository, commit) for the driver and the
-dashboard. Without it a build is a local one, "<upstream release>-dev".
+"""Stamps a LighthouseSync build: writes lhs/common/lhs_build.h (version, repository, commit) for the dashboard, the
+driver and the headset's panel, and the version into VERSION, which LHSync's part of the driver and the headset parts
+take theirs from. Without it a build is a local one, "<LHSync's release>-dev".
 
-  python lhs/stamp.py v1.26.3 [owner/name]
-  python lhs/stamp.py --clear           back to a local build
+  python lhs/stamp.py v2.0.1 [owner/name]
+  python lhs/stamp.py --clear          back to a local build
 
 The repository defaults to GITHUB_REPOSITORY (set in GitHub Actions), else origin's. It is where the dashboard looks
-for updates, so a fork's releases update from the fork. The headset builds (magisk/build_module.py, frame/build.py)
-take the same version from the LHS_VERSION environment variable.
+for updates, so a fork's releases update from the fork. Don't commit what it writes.
 """
 import os
 import re
@@ -14,7 +14,8 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(ROOT, "src", "common", "lhs_build.h")
+OUT = os.path.join(ROOT, "lhs", "common", "lhs_build.h")
+VERSION = os.path.join(ROOT, "VERSION")
 
 
 def git(*args):
@@ -33,14 +34,15 @@ def main():
     if sys.argv[1:] == ["--clear"]:
         if os.path.exists(OUT):
             os.remove(OUT)
-        print(f"removed {OUT}")
+        git("checkout", "--", "VERSION")
+        print("back to a local build")
         return
     if len(sys.argv) < 2:
         sys.exit(__doc__)
     tag = sys.argv[1]
     m = re.fullmatch(r"v?(\d+)\.(\d+)(?:\.(\d+))?", tag)
     if not m:
-        sys.exit(f"{tag}: expected a version like v1.26.3")
+        sys.exit(f"{tag}: expected a version like v2.0.1")
     version = tag.lstrip("v")
     nums = [int(m.group(1)), int(m.group(2)), int(m.group(3) or 0), 0]
     repo = sys.argv[2] if len(sys.argv) > 2 else os.environ.get("GITHUB_REPOSITORY") or origin_repo()
@@ -55,6 +57,8 @@ def main():
     )
     with open(OUT, "w", newline="\n") as f:
         f.write(text)
+    with open(VERSION, "w", newline="\n") as f:
+        f.write(".".join(map(str, nums[:3])) + "\n")
     print(f"stamped {version} from {repo} at {commit or 'no commit'}")
 
 

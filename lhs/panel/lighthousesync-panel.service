@@ -3,10 +3,10 @@ Description=LighthouseSync: its page in the headset's SteamVR dashboard
 # an overlay, so it runs only while SteamVR does
 After=steamvr.service
 PartOf=steamvr.service
-ConditionPathExists=%h/.local/share/questlhsync/lighthousesync-panel
+ConditionPathExists=%h/.local/share/lighthousesync/lighthousesync-panel
 
 [Service]
-ExecStart=%h/.local/share/questlhsync/lighthousesync-panel
+ExecStart=%h/.local/share/lighthousesync/lighthousesync-panel
 # back after SteamVR restarts on its own; stopping steamvr.service stops this too (PartOf), with no restart
 Restart=always
 RestartSec=5

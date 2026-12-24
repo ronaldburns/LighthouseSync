@@ -6,6 +6,7 @@
 #include "core/util/strings.h"
 #include "platform/clock.h"
 #include "platform/net.h"
+#include "service/reader_watch.h"
 
 namespace lhsync {
 
@@ -352,6 +353,7 @@ bool HeadsetLink::Session(const HeadsetCandidate &c, size_t others) {
   std::string rig_error;  // the reason the last calibration payload was not used; "" when it was used
   uint32_t seq = 0;
   std::string cur_id = c.id;
+  ReaderWatch watch;
   double next_ping = 0, last_rx = start, last_stats = -1e18;
   const char *end_reason = "stopped";
   std::vector<char> buf(kReadBytes);
@@ -399,6 +401,13 @@ bool HeadsetLink::Session(const HeadsetCandidate &c, size_t others) {
     if (update_wanted_.exchange(false) && !Write(std::string(kUpdateRequest) + "\n")) {
       end_reason = "write_failed";
       break;
+    }
+    if (int cam = watch.Stuck(now); cam >= 0) {
+      Emit("headset.reader_stuck", {FInt("camera", cam)});
+      if (!Write("R\n")) {
+        end_reason = "write_failed";
+        break;
+      }
     }
     {
       // The relay hello to a part whose hello says input=1, while relay lines are wanted.
@@ -489,7 +498,10 @@ bool HeadsetLink::Session(const HeadsetCandidate &c, size_t others) {
             st_.last_frame = rx;
           }
           CameraFrame f;
-          if (have_rig && ParseFrame(line.c_str(), f)) engine_.OnCameraFrame(rx, f);
+          if (have_rig && ParseFrame(line.c_str(), f)) {
+            watch.Frame(f.cam, rx);
+            engine_.OnCameraFrame(rx, f);
+          }
           break;
         }
         case LineKind::Pong: {
@@ -549,6 +561,7 @@ bool HeadsetLink::Session(const HeadsetCandidate &c, size_t others) {
         case LineKind::Calibration: {
           CalibrationHeader ch;
           if (ParseCalibrationHeader(line, ch)) calib_need = (size_t)ch.len;
+          watch.Clear();  // sent again when the part reads other cameras
           break;
         }
         case LineKind::Relay: {

@@ -495,7 +495,7 @@ struct Panel : panel_ui::Actions {
   }
 
   void RestartDaemon() override {
-    Spawn({"systemctl", "--user", "restart", "questlhsync.service"});
+    Spawn({"systemctl", "--user", "restart", "lhsync.service"});
     daemon_seen = Now();  // a few seconds to come back before it says it isn't answering
   }
 
@@ -517,7 +517,7 @@ struct Panel : panel_ui::Actions {
   void LogStart() {
     int p[2];
     if (log_fd >= 0 || pipe2(p, O_CLOEXEC)) return;
-    pid_t pid = Spawn({"journalctl", "--user", "--unit=questlhsync.service", "--boot=0", "--lines=40",
+    pid_t pid = Spawn({"journalctl", "--user", "--unit=lhsync.service", "--boot=0", "--lines=40",
                        "--output=short-iso", "--no-hostname", "--no-pager", "--quiet"},
                       p[1]);
     close(p[1]);
@@ -561,7 +561,7 @@ struct Panel : panel_ui::Actions {
       auto starts = [&](const char *p) { return x.text.compare(0, strlen(p), p) == 0; };
       size_t sd = l.find(" systemd[");
       if (sd != std::string::npos && sd < c) {  // the service's own lines, with its long description
-        const char *unit = "questlhsync.service: ";
+        const char *unit = "lhsync.service: ";
         if (starts("Started ")) x.text = "Service started";
         else if (starts("Stopping ")) x.text = "Service stopping";
         else if (starts("Stopped ")) x.text = "Service stopped";
@@ -602,7 +602,7 @@ struct Panel : panel_ui::Actions {
   void Setup() {
     started = Now();
     std::string home = Env("HOME", "/home/steamos");
-    lhs = home + "/.local/share/questlhsync/lhs";
+    lhs = home + "/.local/share/lighthousesync";
     units = Env("XDG_CONFIG_HOME", home + "/.config") + "/systemd/user";
     atlas = IM_NEW(ImFontAtlas)();
     ui::LoadFonts(atlas);

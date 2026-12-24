@@ -1,4 +1,3 @@
 { "id": "pico",
   "models": [ { "name": "Pico 4", "codenames": ["PICOA8110"], "hmd_names": ["pico4", "a8110", "phoenix"] } ],
-  "build": { "toolchain": "linux-musl-arm64", "output": "LHSync-pico.zip" },
-  "install": { "method": "adb_root_module", "file": "LHSync-pico.zip", "module_id": "lhsync", "replaces": ["questlhsync"] } }
+  "build": { "toolchain": "linux-musl-arm64", "output": "LHSync-pico.zip" } }

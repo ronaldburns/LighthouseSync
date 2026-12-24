@@ -23,7 +23,8 @@ EXE = ROOT / "build" / "windows" / "bin" / "Release" / "lhs_tests.exe"
 TIMEOUT = 300  # s, for one test
 # tests that aren't in lhs_tests.exe
 SCRIPTS = {"reader/buffers": ["node", str(ROOT / "lhs" / "tests" / "reader_buffers.js")],
-           "installer/steam-frame": [sys.executable, str(ROOT / "lhs" / "tests" / "frame_installer_test.py")]}
+           "installer/steam-frame": [sys.executable, str(ROOT / "lhs" / "tests" / "frame_installer_test.py")],
+           "installer/steam-frame-updates": [sys.executable, str(ROOT / "lhs" / "tests" / "frame_update_test.py")]}
 LOW = subprocess.BELOW_NORMAL_PRIORITY_CLASS  # so a PC that's in use stays usable
 
 

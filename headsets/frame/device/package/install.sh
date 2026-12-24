@@ -42,7 +42,10 @@ if [ -f "$OLD_UNIT" ]; then
   echo "QuestLHSync service removed"
 fi
 "$VRPATHREG" removedriver "$OLD_DEST/questlhsync_frame" >/dev/null 2>&1 || true
-if [ -d "$OLD_DEST" ]; then
+if [ -d "$OLD_DEST/lhs" ]; then
+  # LighthouseSync 1.28 and older: its updater may be what runs this, from there. Its own script removes the rest
+  rm -rf "$OLD_DEST/lhsyncd" "$OLD_DEST/questlhsync_frame"
+elif [ -d "$OLD_DEST" ]; then
   rm -rf "$OLD_DEST"
   echo "QuestLHSync files removed from $OLD_DEST"
 fi

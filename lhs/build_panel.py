@@ -1,33 +1,47 @@
-"""Builds the Steam Frame's panel: build/panel/lighthousesync-panel (src/panel, with the dashboard's pages code from
-src/dashboard and Dear ImGui). lhs/package.py adds it to the Frame package.
+"""Builds the Steam Frame's panel: build/panel/lighthousesync-panel (lhs/panel, with the dashboard's pages code from
+lhs/dashboard and Dear ImGui). lhs/package.py adds it to the Frame package.
 
-Compilers as frame/build.py finds them: cc/c++ on an arm64 Linux, else Zig (PATH, or the ZIG environment variable)
-cross-compiling against the same glibc. lhs/stamp.py's src/common/lhs_build.h gives it the release's version.
+Compilers: c++ on an arm64 Linux, else Zig cross-compiling against the glibc of LHSync's headset parts (the ZIG
+environment variable, PATH, or the Python module ziglang). lhs/stamp.py's lhs/common/lhs_build.h gives it the version.
 
   python lhs/build_panel.py
 """
+import importlib.util
 import os
+import platform
+import shutil
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(ROOT, "frame"))
-from build import compilers  # noqa: E402
-
+GLIBC = "2.31"  # as cmake/toolchains/linux-arm64.cmake
 BUILD = os.path.join(ROOT, "build", "panel")
 OUT = os.path.join(BUILD, "lighthousesync-panel")
-SOURCES = [os.path.join("src", "panel", f) for f in ("panel_main.cpp", "panel_ui.cpp", "vk.cpp", "openvr_shim.cpp")] + \
-          [os.path.join("src", "dashboard", f) for f in ("theme.cpp", "swr.cpp", "icon.cpp")] + \
+SOURCES = [os.path.join("lhs", "panel", f) for f in ("panel_main.cpp", "panel_ui.cpp", "vk.cpp", "openvr_shim.cpp")] + \
+          [os.path.join("lhs", "dashboard", f) for f in ("theme.cpp", "swr.cpp", "icon.cpp")] + \
           [os.path.join("third_party", "imgui", f) for f in ("imgui.cpp", "imgui_draw.cpp", "imgui_tables.cpp",
                                                               "imgui_widgets.cpp")]
-INCLUDES = ["src/common", "src/dashboard", "third_party/imgui", "third_party/openvr/headers", "third_party/vulkan/include"]
+INCLUDES = ["lhs/common", "lhs/dashboard", "third_party/imgui", "third_party/openvr/headers", "third_party/vulkan/include"]
 FLAGS = ["-std=c++20", "-O2", "-Wall", "-DNDEBUG", "-DIMGUI_DISABLE_DEMO_WINDOWS", "-DIMGUI_DISABLE_DEBUG_TOOLS",
          "-ffunction-sections", "-fdata-sections"]
 
 
+def compiler():
+    if platform.system() == "Linux" and platform.machine() in ("aarch64", "arm64"):
+        return ["c++"]
+    zig = os.environ.get("ZIG") or shutil.which("zig")
+    if zig:
+        zig = [zig]
+    elif importlib.util.find_spec("ziglang"):
+        zig = [sys.executable, "-m", "ziglang"]
+    else:
+        sys.exit("not an arm64 Linux: install Zig (https://ziglang.org) to cross-compile, or build this on the Frame")
+    return [*zig, "c++", "-target", f"aarch64-linux-gnu.{GLIBC}"]
+
+
 def main():
-    _, cxx = compilers()
+    cxx = compiler()
     os.makedirs(BUILD, exist_ok=True)
     inc = [f"-I{os.path.join(ROOT, i)}" for i in INCLUDES]
 
