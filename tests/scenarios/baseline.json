@@ -648,8 +648,8 @@
    "error_60s_deg": 0.037,
    "error_end_cm": 0.4,
    "error_end_deg": 0.042,
-   "off_10cm_s": 0.05,
-   "max_error_after_lock_cm": 50,
+   "off_10cm_s": 0,
+   "max_error_after_lock_cm": 3.57,
    "state_end": "aligned",
    "frames": 18000,
    "spots": 7242

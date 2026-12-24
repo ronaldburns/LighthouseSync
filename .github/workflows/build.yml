@@ -192,6 +192,16 @@ jobs:
   lhsync-tests:
     runs-on: windows-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - tests: units
+            run: ctest --preset lighthousesync
+          - tests: rooms
+            target: --target lhsync_sim
+            run: python tools/run_scenarios.py --sim build/windows/bin/Release/lhsync_sim.exe
+    name: lhsync-tests (${{ matrix.tests }})
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -202,13 +212,10 @@ jobs:
       - name: Build
         run: |
           cmake --preset lighthousesync
-          cmake --build --preset lighthousesync --parallel
+          cmake --build --preset lighthousesync --parallel ${{ matrix.target }}
 
-      - name: Unit tests
-        run: ctest --preset lighthousesync
-
-      - name: Simulated rooms
-        run: python tools/run_scenarios.py --sim build/windows/bin/Release/lhsync_sim.exe
+      - name: Run the tests
+        run: ${{ matrix.run }}
 
   package:
     needs: [headset-parts, driver, lhsync-tests]
