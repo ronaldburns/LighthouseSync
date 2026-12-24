@@ -9,7 +9,7 @@ on:
         type: string
         default: ''
       version:
-        description: Release version, like 1.26.3. Without one it's a development build, which doesn't update itself
+        description: Release version, like 2.0.1. Without one it's a development build, which doesn't update itself
         type: string
         default: ''
 
@@ -46,7 +46,7 @@ jobs:
           sudo loginctl enable-linger "$USER"
           export XDG_RUNTIME_DIR=/run/user/$(id -u)
           export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
-          python3 tests/frame_installer_app.py out/LighthouseSync-frame-installer.flatpak build/frame-installer/pictures
+          python3 lhs/tests/frame_installer_app.py out/LighthouseSync-frame-installer.flatpak build/frame-installer/pictures
 
       - name: Upload the installer app
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -63,16 +63,56 @@ jobs:
           path: build/frame-installer/pictures/
           if-no-files-found: ignore
 
-  build:
-    # build.bat needs Visual Studio, and magisk/build_module.py the NDK's Windows clang
+  # No caches in this workflow, on purpose. Whatever code runs on master can write to master's caches: a release that
+  # restored one could be poisoned. Frida, Zig and Ninja are downloaded each time and checked against a hash that's in this
+  # repository
+  headset-parts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      LHS_VERSION: ${{ inputs.version }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - name: Stamp the version
+        if: inputs.version != ''
+        run: python3 lhs/stamp.py "v$LHS_VERSION" "$GITHUB_REPOSITORY"
+
+      - name: Get Ninja and Zig
+        run: |
+          python3 -m pip install --user --break-system-packages --only-binary :all: --require-hashes -r .github/build-tools.txt
+
+      # The Android NDK is the runner's
+      - name: Build LHSync's headset parts
+        run: |
+          export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+          python3 tools/build_headsets.py
+
+      # The headset's SteamVR dashboard page (lhs/panel), cross-compiled with the same Zig
+      - name: Build the Steam Frame's panel
+        run: python3 lhs/build_panel.py
+
+      - name: Upload the headset parts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: headset-parts
+          path: |
+            build/headsets/out/
+            build/panel/lighthousesync-panel
+          if-no-files-found: error
+
+  driver:
     runs-on: windows-latest
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
     env:
-      # Read by lhs/stamp.py's builds, magisk/build_module.py and lhs/package.py. Empty for development builds
       LHS_VERSION: ${{ inputs.version }}
-      LHS_REPO: ${{ inputs.version && github.repository || '' }}
       # Azure Artifact Signing signs release builds when this repository has the secrets (see docs/development.md)
       SIGNING_ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
     steps:
@@ -87,12 +127,13 @@ jobs:
         run: python lhs/stamp.py "v$LHS_VERSION" "$GITHUB_REPOSITORY"
 
       - name: Build the SteamVR driver and dashboard
-        shell: cmd
-        run: build.bat
+        run: |
+          cmake --preset lighthousesync -DLHSYNC_REPOSITORY="$GITHUB_REPOSITORY"
+          cmake --build --preset lighthousesync --parallel --target lighthousesync lhs_tests lhsync_replay
 
-      # tests/README.md says what they cover
+      # lhs/tests/README.md says what they cover
       - name: Run the tests
-        run: python tests/run.py
+        run: python lhs/tests/run.py
 
       - name: Upload what the tests printed
         if: failure()
@@ -113,8 +154,8 @@ jobs:
           signing-account-name: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
           certificate-profile-name: ${{ secrets.AZURE_CERTIFICATE_PROFILE }}
           files: |
-            ${{ github.workspace }}\driver\questlhsync\bin\win64\driver_questlhsync.dll
-            ${{ github.workspace }}\driver\questlhsync\bin\win64\QuestLHSync.exe
+            ${{ github.workspace }}\out\questlhsync\bin\win64\driver_questlhsync.dll
+            ${{ github.workspace }}\out\questlhsync\bin\win64\QuestLHSync.exe
           file-digest: SHA256
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
@@ -127,7 +168,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force build\preview | Out-Null
           foreach ($kind in 'locked', 'acquiring', 'searching', 'headset', 'olddriver', 'copied', 'othersource', 'openhouse', 'openhouse-settling') {
-            $p = Start-Process driver\questlhsync\bin\win64\QuestLHSync.exe -ArgumentList '--preview', 'build\preview', $kind -Wait -PassThru
+            $p = Start-Process out\questlhsync\bin\win64\QuestLHSync.exe -ArgumentList '--preview', 'build\preview', $kind -Wait -PassThru
             if ($p.ExitCode -ne 0) { throw "--preview $kind exited with $($p.ExitCode)" }
           }
           $n = @(Get-ChildItem build\preview -Filter *.png).Count
@@ -140,55 +181,66 @@ jobs:
           name: dashboard-preview
           path: build/preview/
 
-      # No caches in this workflow, on purpose. Upstream Sync runs it on QuestLHSync's code before anyone has looked at
-      # it, and whatever code runs on master can write to master's caches: a release that restored one could be poisoned.
-      # Frida and Zig are downloaded each time and checked against a hash that's in this repository
-      - name: Build the Quest module
-        run: python magisk/build_module.py
-
-      - name: Get Zig
-        env:
-          ZIG_NAME: zig-x86_64-windows-0.16.0
-          ZIG_SHA256: 68659eb5f1e4eb1437a722f1dd889c5a322c9954607f5edcf337bc3684a75a7e
-        run: |
-          cd "$RUNNER_TEMP"
-          curl -fsSL --retry 5 --retry-all-errors -o zig.zip "https://ziglang.org/download/0.16.0/$ZIG_NAME.zip"
-          echo "$ZIG_SHA256 *zig.zip" | sha256sum -c -
-          7z x -bso0 -bsp0 zig.zip
-          echo "ZIG=$(cygpath -w "$PWD/$ZIG_NAME/zig.exe")" >> "$GITHUB_ENV"
-
-      # Its lhsyncd is built with Zig, so after that
-      - name: Build the Pico module
-        run: python pico/build_module.py
-
-      - name: Build the Steam Frame package
-        run: python frame/build.py
-
-      # The headset's SteamVR dashboard page (src/panel), cross-compiled with the same Zig
-      - name: Build the Steam Frame panel
-        run: python lhs/build_panel.py
-
-      - name: Package the release
-        if: inputs.version != ''
-        run: python lhs/package.py "v$LHS_VERSION" "$GITHUB_REPOSITORY"
-
-      - name: Upload the release
-        if: inputs.version != ''
+      - name: Upload the driver folder
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release
-          path: out/lhs-release/
+          name: driver
+          path: out/questlhsync/
           if-no-files-found: error
 
-      - name: Upload the development build
-        if: inputs.version == ''
+  # LHSync's own tests, with our changes to it: the unit tests, and the simulated rooms
+  lhsync-tests:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - name: Build
+        run: |
+          cmake --preset lighthousesync
+          cmake --build --preset lighthousesync --parallel
+
+      - name: Unit tests
+        run: ctest --preset lighthousesync
+
+      - name: Simulated rooms
+        run: python tools/run_scenarios.py --sim build/windows/bin/Release/lhsync_sim.exe
+
+  package:
+    needs: [headset-parts, driver, lhsync-tests]
+    runs-on: ubuntu-latest
+    env:
+      LHS_VERSION: ${{ inputs.version }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - name: Download the headset parts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: headset-parts
+          path: build
+
+      - name: Download the driver folder
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: driver
+          path: out/questlhsync
+
+      # A development build is packed the same way, with LHSync's version
+      - name: Package the release
+        run: python3 lhs/package.py "v${LHS_VERSION:-$(cat VERSION)}" "$GITHUB_REPOSITORY"
+
+      - name: Upload the release
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: LighthouseSync-dev-${{ github.run_number }}
-          path: |
-            driver/questlhsync/
-            out/QuestLHSync-quest-module-*.zip
-            out/QuestLHSync-pico-module-*.zip
-            out/QuestLHSync-frame-*.tar.gz
-            build/panel/lighthousesync-panel
+          name: ${{ inputs.version && 'release' || format('LighthouseSync-dev-{0}', github.run_number) }}
+          path: out/lhs-release/
           if-no-files-found: error

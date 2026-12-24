@@ -39,7 +39,7 @@ NOTICES = (("LICENSE", "LICENSE"), ("THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTIC
            ("lhs/THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES-LighthouseSync.md")) + tuple(
     # the texts both notices point at
     ("third_party/" + path, "licenses/" + name) for path, name in (
-        ("openvr/LICENSE", "openvr.txt"), ("minhook/LICENSE.txt", "minhook.txt"), ("frida/COPYING", "frida.txt"),
+        ("openvr/LICENSE", "openvr.txt"), ("frida/COPYING", "frida.txt"),
         ("imgui/LICENSE.txt", "imgui.txt"), ("imgui/PROGGY.txt", "proggy-fonts.txt"), ("fonts/OFL.txt", "fonts-OFL.txt"),
         ("vulkan/LICENSE", "vulkan-headers.txt"), ("openhouse/LICENSE", "openhouse.txt"),
         ("musl/COPYRIGHT", "musl.txt")))
