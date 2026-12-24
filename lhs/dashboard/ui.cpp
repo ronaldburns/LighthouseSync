@@ -72,8 +72,8 @@ StateLine State(const Model &m) {
       if (Openhouse(m) && m.have_room && !m.room.settled)
         return {"Waiting for OpenHouse's room to settle",
                 m.room.levelled ? "It's still adjusting where the base stations are. This takes a few seconds."
-                                : "It's still finding which way is level. In a new room this can take two minutes with a tracker or "
-                                  "controller moving.",
+                                : "It's still finding which way is level. Look around at your base stations: once three of them fit "
+                                  "what the cameras see, it starts without waiting for that.",
                 col::warn};
       return {"Finding the base stations",
               s.head_still == 2 ? "SteamVR isn't getting your head's motion. Is SteamVR's view in the headset, not a "
@@ -1334,8 +1334,8 @@ void PageDevices(Model &m, View &, Actions &) {
   } else if (oh && !m.room.settled) {
     Notice(UsedStations(m) < 2 ? "OpenHouse is still placing your base stations. Move a tracker or controller around the room "
                                  "until at least two are placed."
-           : !m.room.levelled ? "OpenHouse is still finding which way is level. Keep a tracker or controller moving; this can "
-                                "take two minutes in a new room."
+           : !m.room.levelled ? "OpenHouse is still finding which way is level. Look around at your base stations: once three of "
+                                "them fit what the cameras see, LighthouseSync starts without waiting for that."
                                : "OpenHouse just placed or moved a base station. The alignment waits until they hold still.",
            col::warn);
     Gap(4);

@@ -245,6 +245,7 @@ class DriverTest : EventSink {
     }
     Dashboard(now);
     if (aligned_at_ < 0 && dots_->head.aligned) aligned_at_ = now;
+    if (openhouse_ && dots_->head.aligned && !state_->settled) waiting_shown_++;
   }
 
   int Used() const {
@@ -311,6 +312,8 @@ class DriverTest : EventSink {
     Check(aligned_at_ > 0 && aligned_at_ - kStart < openhouse_->due(), "aligned after %.0f s, whatever OpenHouse says about the room", aligned_at_ - kStart);
     // a wrong saved alignment is where it starts, until the cameras have seen enough to tell
     Check(wrong_until_ < (setup_.moved ? 25 : 0.1), "the trackers are shown in a wrong place until %.0f s", wrong_until_);
+    // (it is a step, 1 s, behind; and a saved alignment is shown before the room is known)
+    if (!setup_.moved) Check(waiting_shown_ <= 25, "the dashboard doesn't say it's waiting for OpenHouse once it's aligned (%ld times)", waiting_shown_);
     Check(shown_ > 1000, "...and in the right one after that (a base station is %.1f cm off at most)", shown_off_ * 100);
   }
 
@@ -375,7 +378,7 @@ class DriverTest : EventSink {
   int used_at_first_ = -1;
   unsigned number_ = 0;
   int64_t read_ = 0;
-  long shown_ = 0, lower_ = 0, stray_ = 0, wrong_station_ = 0, rings_ = 0, rings_missing_ = 0;
+  long shown_ = 0, waiting_shown_ = 0, lower_ = 0, stray_ = 0, wrong_station_ = 0, rings_ = 0, rings_missing_ = 0;
   long right_[4] = {}, total_[4] = {};
 };
 

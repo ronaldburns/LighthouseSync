@@ -483,7 +483,7 @@ class Dashboard : public ServiceExtension {
       used[it == serial_of.end() ? s.serial : it->second] = true;
     }
     o.updated = now;
-    o.settled = stations.settled;
+    o.settled = engine.GetStatus(now).settled;  // or used all the same: the engine doesn't always wait for OpenHouse
     o.spot_unsettled = engine.Spots().unsettled;
     Copy(o.headset_fw, link.firmware);
     if (stations.epoch != epoch_ || stations.room != room_id_) {
