@@ -5,13 +5,13 @@ Thanks for wanting to help. Small fixes are welcome as pull requests right away.
 
 ## Where it belongs
 
-LighthouseSync is a fork of [QuestLHSync](https://github.com/CreoleVR/QuestLHSync), and it takes over its updates.
+LighthouseSync is built on [LHSync](https://github.com/LHSync/LHSync), and it takes over its updates.
 
-- A bug that QuestLHSync has too is best fixed there, so everybody gets it.
-- The dashboard, the Devices and Cameras pages, OpenHouse, base station power, the installers and the updates are
-  LighthouseSync's own.
+- A bug that LHSync has too is best fixed there, so everybody gets it.
+- The dashboard, base station power, the installers, the updates and what else is in `lhs/` are LighthouseSync's own.
+- LHSync's files are changed as little as possible, so its next version still merges.
 
-Please don't report LighthouseSync's problems to CreoleVR.
+Please don't report LighthouseSync's problems to LHSync's authors.
 
 ## Before you open a pull request
 

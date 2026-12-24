@@ -23,6 +23,9 @@ is different for each kind of headset, and most headsets only allow it once they
 | **Pico 4 Ultra** | No | [PicoLHSync](https://github.com/orzkwsk/QuestLHSync-Pico4Ultra), by orzkwsk | By its author, with their own driver |
 | **Galaxy XR** | Yes | [stearnsbq's module](https://github.com/booinspace/galaxyxr-modules/blob/main/modules/questlhsync/README.md), kept up by booinspace | By stearnsbq, with QuestLHSync. booinspace's version still needs testing |
 
+LHSync 2.0, which LighthouseSync is built on since 2.0.1, has a new headset part for every one of these. Reports from before
+that are about the old one.
+
 **Only the Steam Frame has been tried with LighthouseSync itself.** For the others, its tests run the same code on a
 made-up headset of each kind: its cameras, its lenses, and how it takes pictures. That finds mistakes in the code, but not
 surprises on the real thing. If you have one of these, please
@@ -47,15 +50,9 @@ Good to know:
 - Strong lamps can be taken for base stations. If it locks onto a wrong place, turn them off while it finds the room.
 - Reading the cameras takes about a third of one processor core on the headset.
 - The Pico doesn't say where its cameras are compared to your eyes, so that's worked out from how they're laid out. If
-  everything is a little off in the same direction, these settings under `driver_questlhsync` in SteamVR's
-  `steamvr.vrsettings` correct it. Close SteamVR before you edit that file.
-
-| Setting | Normally | What it does |
-| --- | --- | --- |
-| `picoPitch` | `0` | Degrees the head is tilted up (+) or down (-) against the cameras |
-| `picoEyeDepth` | `0.06` | Metres from the cameras back to between your eyes |
-| `picoFlip` | `false` | `true` turns up and down around. Only if it never locks at all |
-| `autoReset` | `true` | `false` keeps the PC from restarting the headset's camera reader when a camera stops |
+  everything is a little off in the same direction, please
+  [say so](https://github.com/ronaldburns/LighthouseSync/issues/new/choose). The settings for that in 1.28
+  (`picoPitch`, `picoEyeDepth` and `picoFlip`) are gone.
 
 The Pico 4 support is [UbootVRC](https://github.com/UbootVRC/QuestLHSync)'s work.
 
@@ -95,7 +92,9 @@ headset is. LighthouseSync then looks for a Galaxy XR on the network, which is
 
 ## Any other headset
 
-If someone made a headset part for yours that speaks to QuestLHSync, turn on **Any headset** in Settings.
+It needs a headset part and a small description of its cameras in LighthouseSync. LHSync's
+[guide for headset parts](headset-part.md) explains both. The **Any headset** setting of 1.28 is gone, because LHSync
+only talks to headsets it has a description of.
 
 Headsets on a cable that find their own way with cameras, like a Reverb G2 or a Rift S, don't work: there's no way to get
 at what their cameras see. An Index or a Vive doesn't need LighthouseSync, because it's tracked by the base stations

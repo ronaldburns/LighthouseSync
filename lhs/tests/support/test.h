@@ -1,4 +1,4 @@
-// A test is a function that calls Check. tests/run.py runs each one in a process of its own, many at a time.
+// A test is a function that calls Check. lhs/tests/run.py runs each one in a process of its own, many at a time.
 #pragma once
 #include <functional>
 #include <string>

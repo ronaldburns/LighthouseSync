@@ -1,6 +1,16 @@
 # Changelog
 
-What LighthouseSync changed, newest first. The first two numbers of a version are the QuestLHSync version it's built on, so 1.28.3 is QuestLHSync 1.28 with LighthouseSync's own changes. QuestLHSync's changes are in [its releases](https://github.com/CreoleVR/QuestLHSync/releases).
+What LighthouseSync changed, newest first. The first two numbers of a version are the version of [LHSync](https://github.com/LHSync/LHSync/releases) it's built on, so 2.0.1 is LHSync 2.0 with LighthouseSync's own changes. Up to 1.28 that was [QuestLHSync](https://github.com/CreoleVR/QuestLHSync/releases), which LHSync replaced.
+
+## 2.0.1
+
+- **Built on LHSync 2.0,** the successor of QuestLHSync, which has ended. The dashboard, the tracking fixes, the extra headsets and the updates are all still here.
+- **Color cameras on a Steam Frame.** LHSync's new headset part corrects the SteamOS bug that made both upper tracking cameras send the same picture. Not tried with color cameras yet.
+- **New settings:** hide trackers and controllers until they're lined up, and turn the alignment off.
+- **Gone:** the settings **Any headset** and **Steady base stations**, and the ones for how a Pico 4's cameras sit.
+- What 1.28 learned about your headset and your base stations comes along.
+
+Everything in detail: [release notes for 2.0.1](docs/releases/2.0.1.md).
 
 ## 1.28.6 (2026-12-23)
 
@@ -13,7 +23,7 @@ Everything in detail: [release notes for 1.28.6](docs/releases/1.28.6.md).
 - **More headsets.** Rooted Pico 4, 4 Pro and 4 Enterprise, Quest 1 and Quest 2, and the Pico 4 Ultra and the Galaxy XR with a headset part from somebody else. [Which ones, and how well they're tested](docs/headsets.md).
 - **Two Quest Pro problems fixed.** With newer headset software it could find no base stations, and with ALVR the Touch Pro controllers lost their button clicks.
 - **The Devices page no longer loses your dongles.** On PCs set to use UTF-8 for all programs, the list of USB dongles could be missing.
-- **LighthouseSync comes with its tests.** They run its own code in simulated rooms, on every pull request and before every release. [What they cover](tests/README.md), and how to measure the accuracy in your own room.
+- **LighthouseSync comes with its tests.** They run its own code in simulated rooms, on every pull request and before every release. [What they cover](lhs/tests/README.md), and how to measure the accuracy in your own room.
 
 Everything in detail: [release notes for 1.28.5](docs/releases/1.28.5.md).
 

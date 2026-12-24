@@ -9,20 +9,20 @@ or a rooted Quest, lined up with the headset's own tracking. Nothing is mounted 
 headset and there's nothing to calibrate by hand: the headset's tracking cameras see
 your SteamVR base stations, and that keeps the two lined up while you play.
 
-LighthouseSync is a fork of [QuestLHSync](https://github.com/CreoleVR/QuestLHSync) by
-CreoleVR, which came up with the method, and it follows QuestLHSync's updates. It adds a
-full dashboard, steadier trackers, OpenHouse, base station power, one-line installs and
-automatic updates.
+LighthouseSync is built on [LHSync](https://github.com/LHSync/LHSync) by CreoleVR and
+NotZoeyDev, the successor of QuestLHSync, which came up with the method. It follows LHSync's
+updates, and adds a full dashboard, steadier trackers, base station power, more headsets,
+one-line installs and automatic updates.
 
 ![The Overview page: the headset, the alignment, the base stations and recent activity](../docs/lighthousesync/overview.png)
 
 **[Install](#install)** ·
-**[Why this one](#why-use-this-instead-of-questlhsync)** ·
+**[Why this one](#why-use-this-instead-of-lhsync)** ·
 **[A look around](#a-look-around)** ·
 **[Questions](#questions)** ·
 **[Guide](../docs/guide.md)** ·
 **[Troubleshooting](../docs/troubleshooting.md)** ·
-**[What's new in 1.28.6](../docs/releases/1.28.6.md)**
+**[What's new in 2.0.1](../docs/releases/2.0.1.md)**
 
 ## What it does
 
@@ -39,10 +39,10 @@ automatic updates.
 - **Keeps your room private.** Camera images never leave the headset, only the positions,
   size and brightness of light spots.
 
-## Why use this instead of QuestLHSync?
+## Why use this instead of LHSync?
 
-Both use the same method to line your trackers up with your headset. LighthouseSync is for
-you if:
+The part that lines your trackers up with your headset is LHSync's, with some changes of ours.
+LighthouseSync is for you if:
 
 - **You want to know why tracking went wrong.** See which tracker dropped out and when, its
   battery, which dongle it's on, and which lamp or window is confusing the cameras.
@@ -50,60 +50,58 @@ you if:
   play, and every tracker jumps with them. LighthouseSync takes that out in about 2 ms.
 - **Your room has lamps or shiny floors.** On a Steam Frame with 2.0 base stations, lights
   that are always on are left out.
-- **Your base stations get bumped or moved.** A moved one is picked up at its new place,
-  without the alignment starting over again and again.
-- **You use OpenHouse, or want to.** It works with that or with SteamVR's own driver, and
-  notices by itself which one is running.
+- **You have a Pico 4, Pico 4 Ultra, Galaxy XR or Quest 1.** LHSync's list doesn't have them.
 - **You want your base stations to sleep when you stop playing.**
 - **You'd rather not keep up with new versions.** The Steam Frame updates itself, and the PC
   offers new versions with what changed.
-- **You don't want to edit settings files.** Everything is in the dashboard, on the desktop
-  and in VR.
+- **You want it in VR.** The dashboard is a page in SteamVR as well as a window on the desktop.
 
-QuestLHSync is the original, and the better pick if you want the smaller program and its
-author's own support. CreoleVR doesn't support LighthouseSync, so please report its problems
-[here](https://github.com/ronaldburns/LighthouseSync/issues/new/choose), not there.
+LHSync is the original, and the better pick if you want the smaller program, its authors' own
+support, or **Linux**: it runs there with SteamVR, Monado and WiVRn, and LighthouseSync only runs
+on Windows. LHSync can also use the PC's Index controllers in a Steam Frame's own dashboard, which
+LighthouseSync can't set up yet. LHSync's authors don't support LighthouseSync, so please report
+its problems [here](https://github.com/ronaldburns/LighthouseSync/issues/new/choose), not there.
 
-Trying it is easy to undo. It installs in place of QuestLHSync and keeps your saved base
-stations and settings. To go back, [uninstall](../docs/guide.md#uninstall) it and install
-QuestLHSync again.
+Use one or the other, not both. LighthouseSync's installer takes QuestLHSync or LHSync out of
+SteamVR, and leaves its files. To go back, [uninstall](../docs/guide.md#uninstall) LighthouseSync
+and install LHSync again.
 
 ### Side by side
 
-Compared with QuestLHSync 1.28:
+Compared with LHSync 2.0.0:
 
-| | QuestLHSync | LighthouseSync |
+| | LHSync | LighthouseSync |
 | --- | --- | --- |
 | **When SteamVR moves a base station** | Trackers can be off for up to a second | Corrected in about 2 ms |
-| **When a Steam Frame's own tracking jumps** | The alignment starts over | The alignment follows |
+| **When a Steam Frame's own tracking jumps** | The alignment follows jumps of 5 cm or more | It follows the small ones too |
 | **Lamps** | Told apart by size | By size, and on a Steam Frame with 2.0 base stations also by how often they're lit |
-| **Dashboard** | One status page | Six pages, and three more for developers, on the desktop and in SteamVR |
+| **Dashboard** | A window with four tabs | Six pages, and three more for developers, in a window and in SteamVR |
 | **Trackers and controllers** | Not shown | Tracking over the last five minutes, battery, dongle, firmware and hardware |
 | **Dongles** | Not shown | Every one plugged in, whether it's working, and which devices use it |
-| **What the cameras see** | Not shown | Each light spot, what it's taken for, and where base stations should be |
+| **What the cameras see** | Only which base stations | Each light spot, what it's taken for, and where base stations should be |
 | **Base station power** | No | Wake, standby and sleep for 2.0 base stations, by hand or with SteamVR |
-| **Headsets** | Steam Frame, Quest Pro, 3 and 3S, Galaxy XR | Those, and Quest 1 and 2, Pico 4 and Pico 4 Ultra ([details](../docs/headsets.md)) |
-| **[OpenHouse](#openhouse)** | Dedicated support is in an [open pull request](https://github.com/CreoleVR/QuestLHSync/pull/83) | Works with it or with SteamVR's own driver |
-| **Settings** | Edited in SteamVR's settings file | Changed in the dashboard |
+| **Headsets** | Steam Frame, Quest Pro, 3, 3S and 2 | Those, and Quest 1, Pico 4, Pico 4 Ultra and Galaxy XR ([details](../docs/headsets.md)) |
+| **[OpenHouse](#openhouse)** | Works with it | Works with it, and shows its dongles, signal and firmware |
+| **PC** | Windows and Linux | Windows |
 | **On the Steam Frame** | No page | [A page of its own](../docs/guide.md#the-steam-frames-page) in the headset's SteamVR dashboard |
-| **Installing** | An installer for each device, or by hand | One line for the PC, and an app or one line for the Steam Frame |
-| **Updating** | The PC's installer offers new versions, and each headset is updated by hand | The PC's dashboard, the Steam Frame by itself, and Magisk on a Quest |
+| **Installing** | An installer for the PC, which also installs the headset's part | One line for the PC, and an app or one line for the Steam Frame |
+| **Updating** | The PC's app offers new versions, and updates a Steam Frame when you ask | The PC's dashboard, the Steam Frame by itself, and Magisk on a Quest or Pico |
 
 ### Measured, not guessed
 
 Changes to the tracking are tested on recordings from a real Steam Frame, with a tracker
-fixed to the headset to show where it really was. [108 tests](../tests/README.md) in simulated
-rooms run before every release, and you can run them too.
+fixed to the headset to show where it really was. [112 tests](../lhs/tests/README.md) of ours, mostly in
+simulated rooms, and LHSync's own run before every release, and you can run them too.
 
 | | |
 | --- | --- |
-| How far the alignment is off, with SteamVR's driver | 2.7 cm in the middle case, 7.0 cm or less 95% of the time |
-| The same with OpenHouse | 2.3 cm, 10.5 cm or less |
+| How far the alignment is off, with SteamVR's driver | 1.9 cm in the middle case, 4.9 cm or less 95% of the time |
+| The same with OpenHouse | 2.6 cm, 7.8 cm or less |
 | First alignment, looking around | About 24 seconds |
 | Trackers off after SteamVR moves its base stations | About 2 ms, from 0.3 to 0.8 s before |
-| Simulated rooms full of lamps with a wrong alignment at some point | None of 22, from 12 before |
+| Simulated rooms full of lamps with a wrong alignment at some point | None of 16, from 12 |
 
-The accuracy is the same as QuestLHSync's method gave before. What's better is how it copes
+LHSync by itself is just as accurate on those recordings. What LighthouseSync does better is cope
 when something changes. [How it works](../docs/how-it-works.md) explains the numbers and what
 they don't cover.
 
@@ -200,9 +198,9 @@ Steam Frame that's the upper two cameras.
 **Does it send anything to the internet?** It asks GitHub for new versions, and you can turn that off.
 Everything else stays on your own network. See [security and privacy](SECURITY.md).
 
-**Can I plug color cameras into my Steam Frame?** Yes, but some SteamOS versions then send the
-same picture for both upper tracking cameras. LighthouseSync notices and says so on the
-Overview page. See [troubleshooting](../docs/troubleshooting.md#color-cameras-on-a-steam-frame).
+**Can I plug color cameras into my Steam Frame?** Yes. Some SteamOS versions then send the same
+picture for both upper tracking cameras. The headset part corrects that since 2.0.1, and the
+Overview page says so if it still happens. See [troubleshooting](../docs/troubleshooting.md#color-cameras-on-a-steam-frame).
 
 **Does it work with my headset?** See [Headsets](../docs/headsets.md). It covers the Steam Frame, every
 Quest, the Pico 4 and the Galaxy XR. So far, only the Steam Frame has been tried with LighthouseSync
@@ -221,19 +219,19 @@ itself.
 | [Report a problem or an idea](https://github.com/ronaldburns/LighthouseSync/issues/new/choose) | When troubleshooting didn't help, or something is missing |
 | [OpenHouse](../docs/openhouse.md) | Several trackers on one dongle, and mixed base stations |
 | [How it works](../docs/how-it-works.md) | The method, the measurements and the limits |
-| [Release notes](../docs/releases/1.28.6.md) and [changelog](../CHANGELOG.md) | What changed in each version |
+| [Release notes](../docs/releases/2.0.1.md) and [changelog](../CHANGELOG.md) | What changed in each version |
 | [Security and privacy](SECURITY.md) | What it sends, who can connect, and checking downloads |
 | [Contributing](CONTRIBUTING.md) and [development](../docs/development.md) | Building it, how releases are made, and making your own fork |
 
 ## License
 
-MIT, like QuestLHSync: see [LICENSE](../LICENSE). What it uses from others is listed in
+MIT, like LHSync: see [LICENSE](../LICENSE). What it uses from others is listed in
 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) and
 [lhs/THIRD_PARTY_NOTICES.md](../lhs/THIRD_PARTY_NOTICES.md), and every release package has the full
 license texts in its `licenses` folder.
 
-Thanks to [CreoleVR](https://github.com/CreoleVR) for QuestLHSync,
-[NotZoeyDev](https://github.com/NotZoeyDev) for its Steam Frame support,
+Thanks to [CreoleVR](https://github.com/CreoleVR) and [NotZoeyDev](https://github.com/NotZoeyDev)
+for LHSync and QuestLHSync,
 [YusufOzmen01](https://github.com/YusufOzmen01) for OpenHouse and its support here,
 [UbootVRC](https://github.com/UbootVRC), [SkyeCA](https://github.com/SkyeCA),
 [Ryan6-VRC](https://github.com/Ryan6-VRC), [booinspace](https://github.com/booinspace),
@@ -242,6 +240,6 @@ Thanks to [CreoleVR](https://github.com/CreoleVR) for QuestLHSync,
 [libsurvive](https://github.com/cntools/libsurvive)'s authors for working out how the hardware
 talks.
 
-LighthouseSync is not affiliated with CreoleVR, Meta, Pico, Samsung or Valve. Meta Quest is a trademark
+LighthouseSync is not affiliated with LHSync's authors, Meta, Pico, Samsung or Valve. Meta Quest is a trademark
 of Meta Platforms, Inc.; Steam Frame and SteamVR are trademarks of Valve Corporation. Rooting a headset and
 running code inside its system services is at your own risk.

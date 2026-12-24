@@ -1,10 +1,10 @@
 #!/bin/bash
 # The release notes, as markdown on stdout. The Release workflow runs it; to see them beforehand, in a full clone:
 #
-#   VERSION=1.28.6 bash lhs/release_notes.sh
+#   VERSION=2.0.1 bash lhs/release_notes.sh
 #
 # They start with docs/releases/<version>.md, else the version's part of CHANGELOG.md, else only list the commits.
-# The dashboard shows them up to "## In detail" (Plain in src/dashboard/ui.cpp; before 1.28.3 the first 1600 characters),
+# The dashboard shows them up to "## In detail" (Plain in lhs/dashboard/ui.cpp; before 1.28.3 the first 1600 characters),
 # and Magisk all of them, so the short version comes first.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -53,7 +53,7 @@ curl -fsSL $latest/install-frame.sh | bash
 
 ## About this release
 
-LighthouseSync $VERSION, built from [\`${sha::7}\`]($server/$repo/commit/$sha) on [QuestLHSync](https://github.com/CreoleVR/QuestLHSync) $base. LighthouseSync is a fork of QuestLHSync with its own dashboard, installers and updates, and CreoleVR doesn't support it. Earlier versions are in the [changelog]($blob/CHANGELOG.md).
+LighthouseSync $VERSION, built from [\`${sha::7}\`]($server/$repo/commit/$sha) on [LHSync](https://github.com/LHSync/LHSync) $base. LighthouseSync has its own dashboard, installers and updates, and LHSync's authors don't support it. Earlier versions are in the [changelog]($blob/CHANGELOG.md).
 
 **Checking the files:** \`SHA256SUMS\` has every file's SHA-256, and the installers and the dashboard check their downloads against it. Every file also has a build provenance attestation, which proves this repository's Release workflow built it: \`gh attestation verify <file> --repo $repo\`.
 END
@@ -62,7 +62,7 @@ if [ "${SIGNED:-}" = true ]; then
   printf '\nThe driver and the dashboard are code signed.\n'
 fi
 if [ -n "$previous" ]; then
-  # In a code block, so mentions and issue numbers in commit subjects (QuestLHSync's too) don't link or notify anyone
+  # In a code block, so mentions and issue numbers in commit subjects (LHSync's too) don't link or notify anyone
   printf '\n<details>\n<summary>Every commit since %s</summary>\n\n````\n' "$previous"
   git log --no-merges --format='%h %s' "$previous..$sha"
   printf '````\n\n</details>\n'

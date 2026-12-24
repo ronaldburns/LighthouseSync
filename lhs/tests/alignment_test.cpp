@@ -1,4 +1,4 @@
-// The alignment (src/driver/sync.cpp) in simulated rooms full of things that look like base stations but aren't. What
+// The alignment (LHSync's core) in simulated rooms full of things that look like base stations but aren't. What
 // counts most is that it's never wrong: a tracker that isn't placed yet is a wait, one in the wrong place isn't.
 #include <algorithm>
 #include <memory>

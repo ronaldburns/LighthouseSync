@@ -1,5 +1,5 @@
 // LighthouseSync panel: its page, all from the headset itself: lhsyncd and whether a PC is synced with it, its recent
-// log, the headset's updater and its settings. Drawn with the dashboard's widgets (src/dashboard/theme.h), so it looks
+// log, the headset's updater and its settings. Drawn with the dashboard's widgets (lhs/dashboard/theme.h), so it looks
 // like the PC's pages.
 #pragma once
 #include <string>

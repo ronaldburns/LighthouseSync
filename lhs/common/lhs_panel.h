@@ -32,7 +32,7 @@ enum ToPanel : uint8_t {
 // panel to dashboard (kHello and kPing as above). 2 to 4 were v1.26.3's visibility, pointer and keyboard text: the
 // dashboard ignores them
 enum FromPanel : uint8_t {
-  kStatus = 5,  // "key=value" lines: the headset's updater (see PanelInfo in src/dashboard/model.h)
+  kStatus = 5,  // "key=value" lines: the headset's updater (see PanelInfo in lhs/dashboard/model.h)
 };
 
 }  // namespace lhs::panel

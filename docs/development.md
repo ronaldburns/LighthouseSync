@@ -4,43 +4,66 @@
 - [Building](#building)
 - [Testing](#testing)
 - [Releases](#releases)
+- [Taking over a new LHSync](#taking-over-a-new-lhsync)
 - [Making your own fork](#making-your-own-fork)
 - [Code signing](#code-signing)
 
 ## Where things are
 
+LighthouseSync is [LHSync](https://github.com/LHSync/LHSync) with a folder of its own, `lhs`:
+
 | Folder | What's in it |
 | --- | --- |
-| `src/driver` | The SteamVR driver. `sync.cpp` is the alignment, `lhs_driver.cpp` most of what only LighthouseSync has |
-| `src/dashboard` | The dashboard. `ui.cpp` draws every page |
-| `src/headset`, `magisk`, `pico`, `frame` | The headset part, and what's special about a Quest, a Pico 4 and a Steam Frame. The Quest and the Pico share `magisk/src/lhsight.*` |
-| `src/panel`, `lhs/panel` | The Steam Frame's own page |
-| `src/common` | What the parts share, like the status in shared memory |
-| `lhs` | LighthouseSync's installers, packaging and release notes. `lhs/frame-installer` is the Steam Frame's installer app |
-| `tests` | The tests, and [what they cover](../tests/README.md) |
+| `lhs/driver` | What LighthouseSync adds to the driver. `src/lhs_extension.cpp` connects LHSync's service with the dashboard |
+| `lhs/dashboard` | The dashboard. `ui.cpp` draws every page |
+| `lhs/panel` | The Steam Frame's own page |
+| `lhs/common` | What the driver, the dashboard and the page share, like the status in shared memory |
+| `lhs/frame`, `lhs/frame-installer` | What the Steam Frame's package has of ours, and its installer app |
+| `lhs/tests` | The tests, and [what they cover](../lhs/tests/README.md) |
+| `lhs/*.py`, `lhs/install*` | Packaging, version stamping and the one-line installers |
 | `third_party` | Libraries, with their licenses |
 
-QuestLHSync's internal names stay: the `questlhsync` folders, the DLL and exe names, the data folder, the Frame's
-`questlhsync.service` and the Magisk module's id. That keeps merges from QuestLHSync clean and lets installs upgrade
-in place. The root [README](../README.md) is QuestLHSync's own.
+Everything else is LHSync's: `core` is the alignment, `service` what runs it, `hosts/steamvr` the driver, `headsets` the
+headset parts, and `app` LHSync's own window, which LighthouseSync doesn't ship. The root [README](../README.md) is
+LHSync's too.
+
+LighthouseSync hooks into LHSync in two places: `service/extension.h`, which the driver part implements, and
+`LHSYNC_LOCAL_DIR`, LHSync's own way to build something extra into its driver. The changes to the alignment are in LHSync's
+files:
+
+| Change | Where |
+| --- | --- |
+| Lamps told apart by how often they're lit | `core/solve/lamps.*`, `EngineCore::FindLamps` |
+| Small jumps of the headset's tracking | `PoseHistory::FindShift`, `EngineCore::CarrySpace` |
+| SteamVR's base stations followed at once | `EngineCore::StationsJumped`, `Host::Wait` |
+| OpenHouse's room used once it has settled | `service/stations/openhouse_room.*` |
+| The level isn't tipped by lamps | `Solver::Level` |
+| More headsets | `headsets/pico`, `headsets/pico_ultra`, `headsets/galaxy_xr`, and Quest 1 in `headsets/quest` |
+
+QuestLHSync's names stay outside: the `questlhsync` driver folder, and the names of the DLL and the exe. That lets
+versions from before 2.0.1 update in place, and SteamVR never has two of them.
 
 ## Building
 
-You need what [QuestLHSync needs](../README.md#building): Visual Studio 2022 with C++, the Android NDK, Zig and
-Python 3. Its commands work here too, plus:
+You need Visual Studio 2022 with C++ and CMake, and Python 3. For the headset parts also the Android NDK, Ninja and Zig
+(`pip install -r .github/build-tools.txt` on Linux).
 
 ```
-python lhs\stamp.py v1.26.3 [owner/name]    stamp a version into the builds; --clear for a local build again
-python pico\build_module.py                  the Pico 4's Magisk module, into out\ (Zig, as frame\build.py)
-python lhs\build_panel.py                   the Steam Frame's page, into build\panel\ (Zig, as frame\build.py)
-python3 lhs/frame-installer/build.py        the Steam Frame's installer app, into out/ (on Linux, with flatpak)
-python lhs\package.py v1.26.3 owner/name    the release files, into out\lhs-release\
-python lhs\make_icon.py                     lhs\icon.ico from the dashboard's own drawing
+cmake --preset lighthousesync                              the driver, the dashboard and all tests
+cmake --build --preset lighthousesync --parallel           into out\questlhsync and build\windows
+python tools\build_headsets.py                             LHSync's headset parts, into build\headsets\out
+python lhs\build_panel.py                                  the Steam Frame's page, into build\panel (Zig)
+python3 lhs/frame-installer/build.py                       the Steam Frame's installer app, into out/ (on Linux, with flatpak)
+python lhs\stamp.py v2.0.1 [owner/name]                    stamp a version into the builds; --clear for a local build again
+python lhs\package.py v2.0.1 owner/name                    the release files, into out\lhs-release
+python lhs\make_icon.py                                    lhs\icon.ico from the dashboard's own drawing
 ```
 
-`lhs/package.py` needs the headset builds made with the same version and repository, from the `LHS_VERSION` and
-`LHS_REPO` environment variables, as the Build workflow does. A build that isn't stamped calls itself a development
-build and doesn't update itself.
+Stamp before you build, and don't commit what that writes. `lhs/package.py` refuses builds of another version. A build that
+isn't stamped calls itself a development build and doesn't update itself.
+
+To try the driver, close SteamVR and run `vrpathreg adddriver <full path of out\questlhsync>`, after
+`vrpathreg removedriver` for the installed one.
 
 The dashboard and the headset's page use [Dear ImGui](https://github.com/ocornut/imgui) and fonts made from
 [IBM Plex](https://github.com/IBM/plex), and the page is built against the
@@ -50,12 +73,13 @@ The dashboard and the headset's page use [Dear ImGui](https://github.com/ocornut
 ## Testing
 
 ```
-python tests\run.py                         builds and runs all tests, in about a minute; needs only Visual Studio, Python and Node.js
+python lhs\tests\run.py                                    builds and runs LighthouseSync's tests, in about a minute
+ctest --preset lighthousesync                              LHSync's unit tests
+python tools\run_scenarios.py --sim build\windows\bin\Release\lhsync_sim.exe    LHSync's simulated rooms, a few minutes
 ```
 
-They run LighthouseSync's own code in simulated rooms, without a headset or SteamVR.
-[tests/README.md](../tests/README.md) says what they cover and what they don't, and how to measure the accuracy on a
-recording of your own room.
+None of them needs a headset or SteamVR. [lhs/tests/README.md](../lhs/tests/README.md) says what ours cover and what they
+don't, and how to measure the accuracy on a recording of your own room.
 
 To look at single parts by hand:
 
@@ -66,38 +90,44 @@ QuestLHSync.exe --preview <dir> [kind] [width height scale]   PNGs of the dashbo
 QuestLHSync.exe --selftest <file>           checks the dashboard without showing a window or changing SteamVR
 lighthousesync-panel --probe                on the headset: whether its SteamVR has the page, changing nothing
 lighthousesync-panel --page <file>          on the headset: the page as RGBA pixels, and how long it takes to draw
-python src\tools\fake_lhsyncd.py            a headset that isn't there, for the driver to connect to
+lhsync_replay.exe <recording>               the alignment on a recording made with Record session on the Diagnostics page
 ```
 
-`src/tools/replay.cpp` runs the alignment on a recording made with **Record session** on the Diagnostics page. Compare
-the alignment before and after a change to it on the same recording. Recordings have your devices' serial numbers in
-them, so don't commit them.
+Compare the alignment before and after a change to it on the same recording. Recordings have your devices' serial
+numbers in them, so don't commit them.
 
-The Build workflow runs on pull requests. It runs the tests, and its artifacts have a development build and
-a picture of every dashboard page. If a test fails, what the tests printed is there too.
+The Build workflow runs all of the tests on pull requests, and its artifacts have a development build, packed like a
+release, and a picture of every dashboard page. If a test fails, what the tests printed is there too.
 
 ## Releases
 
 - **Every push to `master` that changes more than documentation or tests** runs the Release workflow, which builds everything on
-  GitHub's runners and publishes `v<QuestLHSync version>.<n>`: v1.26.1, v1.26.2 and so on, then v1.27.1 after
-  QuestLHSync 1.27 is merged.
+  GitHub's runners and publishes `v<LHSync's major.minor>.<n>`: v2.0.1, v2.0.2 and so on, then v2.1.1 after LHSync 2.1 is
+  merged. The first two numbers come from the `VERSION` file.
 - **Release notes** come from `docs/releases/<version>.md`, or from the version's part of
   [CHANGELOG.md](../CHANGELOG.md) when there's no such page. Write them before merging. `lhs/release_notes.sh` puts them
   together, and running it shows how they'll look:
 
   ```sh
-  VERSION=1.28.7 bash lhs/release_notes.sh
+  VERSION=2.0.2 bash lhs/release_notes.sh
   ```
 
   Start a page with a short `## TLDR` and put the rest under `## In detail`. The dashboard shows only the TLDR. Write each
   paragraph on one line, because GitHub keeps line breaks in release notes.
-- **Upstream Sync** checks QuestLHSync every day and opens a pull request with its new commits, built. Merge it with
-  **Create a merge commit**, so the next sync doesn't conflict with rewritten commits. The pull request follows
-  QuestLHSync's branch, so read what's in it when you merge.
 - **What can reach a release:** only commits on `master`. A pull request's build gets a read-only token and no secrets.
-  The builds restore no caches, and what they download (Zig and Frida) is checked against a hash in this repository. The Steam
-  Frame's installer app is built with Ubuntu's own packages, and only has files from this repository in it. Every
+  The builds restore no caches, and what they download (Zig, Ninja and Frida) is checked against a hash in this repository.
+  The Steam Frame's installer app is built with Ubuntu's own packages, and only has files from this repository in it. Every
   action is pinned to a commit.
+
+## Taking over a new LHSync
+
+The Upstream Sync workflow looks at LHSync every day. When there's something new, it opens an issue with the commits, says
+which files conflict, and has the commands to merge them. It closes the issue once they're in `master`.
+
+It isn't a pull request because LHSync's repository isn't a fork of the same one, and GitHub only takes those from there.
+Nothing of LHSync's runs before somebody has read it.
+
+Merge with **Create a merge commit**, so the next merge doesn't conflict with rewritten commits.
 
 ## Making your own fork
 
@@ -108,10 +138,9 @@ A fork builds and publishes its own releases, and copies installed from them upd
 3. In the [README](../.github/README.md) and the [guide](guide.md), change `ronaldburns/LighthouseSync` in the install
    commands to your fork's name.
 
-Your releases never touch this repository, and this one's never reach your users. To be sent new commits as pull
-requests, enable the **Upstream Sync** workflow and allow GitHub Actions to create pull requests (**Settings > Actions >
-General**). It follows QuestLHSync. To follow LighthouseSync instead, add a repository variable named `UPSTREAM_REPO`
-with the value `ronaldburns/LighthouseSync`.
+Your releases never touch this repository, and this one's never reach your users. To hear of new commits, enable the
+**Upstream Sync** workflow, and issues in your fork's settings. It follows LHSync. To follow LighthouseSync instead, add
+the repository variables `UPSTREAM_REPO` with the value `ronaldburns/LighthouseSync` and `UPSTREAM_BRANCH` with `master`.
 
 Please keep `LICENSE` and the third-party notices in what you publish. `lhs/package.py` puts them and every license's
 full text into each package.
