@@ -1,0 +1,3 @@
+{ "id": "galaxy_xr",
+  "note": "Its headset part is stearnsbq's module, kept up by booinspace.",
+  "models": [ { "name": "Galaxy XR", "codenames": [], "hmd_names": ["galaxyxr", "smi610"] } ] }

@@ -69,7 +69,7 @@ The payload of the `C` line, JSON:
 |---|---|
 | `cameras[].id` | 0 to 15, the `<cam>` of the `F` lines |
 | `cameras[].size` | `[w, h]` in px |
-| `cameras[].lens.model` | `fisheye62` (`k`: 6, `p`: 2), `kb4` (`k`: 4, no `p`) or `pinhole_xy` (`k`: 6, `p`: 2) |
+| `cameras[].lens.model` | `fisheye62` (`k`: 6, `p`: 2), `kb4` (`k`: 4, no `p`), `pinhole_xy` (`k`: 6, `p`: 2) or `omni` (`k`: k1, k2 and xi, `p`: 2) |
 | `cameras[].lens.f`, `.c` | focal lengths and centre, px |
 | `cameras[].head_from_camera` | 3 × 4, row by row: rotation, then translation in m |
 | `cameras[].use` | optional: `false` leaves the camera out |
@@ -78,6 +78,8 @@ The payload of the `C` line, JSON:
 | `frames.periods_s` | optional: the periods (s) the short frames can have; without it LHSync learns the period |
 | `dots` | optional: `dim` when spots under the bright threshold count; default `bright` |
 | `blob_px_max` | optional, default 400: larger blobs (px) are not spots |
+| `every_frame` | optional, `true` when every short frame is sent with all its spots: LHSync then tells lamps by how often they are lit |
+| `steady_poses` | optional, `true` when the PC gets the head poses at a steady rate, not late or repeated: jumps of a few mm are then found in them |
 
 `core/rig/parse_lhsync.cpp` is the reader; its error text names the field it refuses.
 

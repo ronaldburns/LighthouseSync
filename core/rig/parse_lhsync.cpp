@@ -114,6 +114,9 @@ bool Parse(const JVal &root, CameraRig &rig, RigTraits &traits, std::string *err
       return Fail(error, "blob_px_max is not an integer >= 1");
     traits.blob_px_max = (int)px->n;
   }
+  const JVal *every = root.get("every_frame"), *steady = root.get("steady_poses");
+  traits.every_frame = every && every->t == JVal::Bool && every->b;
+  traits.steady_poses = steady && steady->t == JVal::Bool && steady->b;
   const JVal *cams = root.get("cameras");
   if (!cams || cams->t != JVal::Arr || cams->a.empty()) return Fail(error, "cameras is not a non-empty list");
   for (size_t i = 0; i < cams->a.size(); i++)
@@ -134,6 +137,7 @@ std::string WriteLhsyncRig(const CameraRig &rig, const RigTraits &traits) {
   for (double p : traits.grid_periods_s) w.Num(p);
   w.EndArray().EndObject();
   w.Key("dots").Str(traits.dim_dots ? "dim" : "bright");
+  w.Key("every_frame").Bool(traits.every_frame).Key("steady_poses").Bool(traits.steady_poses);
   w.Key("blob_px_max").Int(traits.blob_px_max);
   w.Key("cameras").BeginArray();
   for (int i = 0; i < kMaxCam; i++) {

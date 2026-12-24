@@ -17,7 +17,15 @@
 namespace lhsync {
 
 // The 4-DOF fit with the stations also tilted about pivot, on the same sightings.
+// Above about 5 deg of tilt the 4-DOF fit holds two stations and misses the others by more than 6 deg: a first gate of
+// LEVEL_WIDE takes those in. It takes in lamps near the stations as well, so the narrow one goes first, and a tilt the
+// narrow one would have found is not believed from the wide one.
 bool Solver::Level(V3 pivot, LevelR &out) {
+  if (LevelFrom({6.0, GATE, 0.6}, pivot, out)) return true;
+  return LevelFrom({LEVEL_WIDE, 6.0, GATE, 0.6}, pivot, out) && RotDeg(out.tilt) >= LEVEL_WIDE_MIN;
+}
+
+bool Solver::LevelFrom(const std::vector<double> &gates, V3 pivot, LevelR &out) {
   if (!has_x_) return false;
   std::vector<std::string> keys;
   std::vector<V3> S0, Z0;
@@ -32,9 +40,7 @@ bool Solver::Level(V3 pivot, LevelR &out) {
     for (size_t k = 0; k < S0.size(); k++) { S[k] = pivot + L * (S0[k] - pivot); Z[k] = L * Z0[k]; }
   };
   FitR f;
-  // Above about 5 deg of tilt the 4-DOF fit holds two stations and misses the others by more than 6 deg. The first gate
-  // takes those in.
-  for (double gate : {16.0, 6.0, GATE, 0.6}) {
+  for (double gate : gates) {
     level();
     f = Fit(x, S, Z, r, now, gate, nullptr, &pivot, DimGate());
     if (!f.ok) return false;

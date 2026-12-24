@@ -123,6 +123,7 @@ class Solver {
   bool Triangulate(std::map<std::string, Seen> &out);
   // The camera level: a refit with the stations tilted about pivot (reference frame).
   bool Level(V3 pivot, LevelR &out);
+  bool LevelFrom(const std::vector<double> &gates, V3 pivot, LevelR &out);  // with these gates (deg), one after the other
   bool LevelAxis(V3 pivot, V3 axis, AxisR &out);  // two stations: the tilt about the axis across them
   void Relevel(const X4 &x);  // the alignment for the stations after a level step
 

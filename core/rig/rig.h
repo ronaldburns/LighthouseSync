@@ -10,15 +10,16 @@ namespace lhsync {
 
 constexpr int kMaxCam = 16;  // camera ids 0..15
 
-// Lens models. All three map a camera-frame direction through the angle polynomial theta_d = theta (1 + k0 theta^2 + k1
-// theta^4 + ... + k5 theta^12) and the tangential terms p0, p1.
-enum class LensModel { Fisheye62, Kb4, PinholeXY };
+// Lens models. The first three map a camera-frame direction through the angle polynomial theta_d = theta (1 + k0 theta^2 +
+// k1 theta^4 + ... + k5 theta^12) and the tangential terms p0, p1. Omni (Mei's unified model, Kalibr's omni-radtan) puts it
+// on the unit sphere, projects it from k2 behind the centre and distorts it with 1 + k0 r^2 + k1 r^4 and p0, p1.
+enum class LensModel { Fisheye62, Kb4, PinholeXY, Omni };
 
-// "fisheye62", "kb4", "pinhole_xy".
+// "fisheye62", "kb4", "pinhole_xy", "omni".
 const char *LensModelName(LensModel m);
 // false for an unknown name.
 bool LensModelFromName(const std::string &name, LensModel &m);
-// Radial terms the model holds: 6 or 4. Tangential terms: 2 or 0.
+// Radial terms the model holds: 6, 4 or 3. Tangential terms: 2 or 0.
 int LensRadialTerms(LensModel m);
 int LensTangentialTerms(LensModel m);
 
@@ -26,11 +27,12 @@ struct Lens {
   LensModel model = LensModel::Fisheye62;
   double fx = 0, fy = 0;  // px
   double cx = 0, cy = 0;  // px, principal point
-  double k[6] = {};       // radial terms; kb4 uses k[0..3]
+  double k[6] = {};       // radial terms; kb4 uses k[0..3], omni k[0..2]
   double p[2] = {};       // tangential terms; 0 for kb4
   // Normalised pinhole point (a, b) = (x / z, y / z) to the normalised distorted point (u, v).
   void Distort(double a, double b, double &u, double &v) const;
-  // Pixel to unit direction in the camera frame (+z forward): 30 Newton steps on Distort from the undistorted guess.
+  // Pixel to unit direction in the camera frame (+z forward): 30 Newton steps on Distort from the undistorted guess; omni:
+  // on the distortion alone, then back onto the sphere.
   bool Unproject(double px, double py, V3 &d) const;
   // Camera-frame direction to pixel. false when d.z <= 0.
   bool Project(V3 d, double &px, double &py) const;

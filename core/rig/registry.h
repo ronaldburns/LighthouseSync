@@ -17,6 +17,7 @@ struct RigTraits {
   bool dim_dots = false;                // spots under the bright threshold always count
   int blob_px_max = 400;                // px, larger blobs are not spots
   bool every_frame = false;             // every short frame comes with all its spots: lamps are told by how often they are lit
+  bool steady_poses = false;            // the head poses come at a steady rate: a jump of a few mm shows in them
 };
 
 struct RigParser {

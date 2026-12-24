@@ -1,9 +1,12 @@
 // What the driver knows about each headset: its name, however it's spelled, and where its cameras look.
 #include <algorithm>
 
-#include "../src/common/lhs_fork.h"
-#include "../src/driver/lhs_driver.h"
-#include "../src/driver/net.h"
+#include "core/engine/engine.h"
+#include "core/util/modules.h"
+#include "core/util/version.h"
+#include "hosts/steamvr/local_sources.h"
+#include "lhs/common/lhs_fork.h"
+#include "service/headset_link.h"
 #include "support/room.h"
 #include "support/steamvr.h"
 #include "support/test.h"
@@ -16,24 +19,27 @@ namespace {
 void Names() {
   const char *const names[][2] = {
       {"Meta Quest Pro", "Quest Pro"}, {"seacliff", "Quest Pro"}, {"Oculus Quest3", "Quest 3"}, {"eureka", "Quest 3"},
-      {"Meta Quest 3S", "Quest 3"}, {"panther", "Quest 3"}, {"CREOLECAST-QUEST3S", "Quest 3"}, {"Oculus Quest2", "Quest 2"},
+      {"Meta Quest 3S", "Quest 3S"}, {"panther", "Quest 3S"}, {"CREOLECAST-QUEST3S", "Quest 3S"}, {"Oculus Quest2", "Quest 2"},
       {"Quest 2", "Quest 2"}, {"hollywood", "Quest 2"}, {"Quest", "Quest 1"}, {"Oculus Quest", "Quest 1"}, {"monterey", "Quest 1"},
       {"PICO 4", "Pico 4"}, {"Pico 4 Pro", "Pico 4"}, {"A8110", "Pico 4"}, {"PICOA8110", "Pico 4"}, {"Phoenix_ovs", "Pico 4"},
-      {"PICO 4 Ultra", "Pico 4"}, {"PICO_4_Ultra", "Pico 4"}, {"A9210", "Pico 4"}, {"Galaxy XR", "Galaxy XR"},
+      {"PICO 4 Ultra", "Pico 4 Ultra"}, {"PICO_4_Ultra", "Pico 4 Ultra"}, {"A9210", "Pico 4 Ultra"}, {"Galaxy XR", "Galaxy XR"},
       {"SM-I610", "Galaxy XR"}, {"Steam Frame", "Steam Frame"}, {"Deckard MP", "Steam Frame"},
       {"Index", ""}, {"Vive MV", ""}, {"Miramar", ""}, {"GENERICHMD1", ""}, {"", ""}};
-  for (const auto &n : names) Check(QuestFamily(n[0]) == n[1], "\"%s\" is %s", n[0], *n[1] ? n[1] : "no headset we know");
+  size_t count = 0;
+  const HeadsetManifest *list = HeadsetManifests(&count);
+  const std::vector<Module> modules = BuiltinModules(list, count, LHSYNC_VERSION);
+  for (const auto &n : names) Check(ModelForHmd(modules, n[0]) == n[1], "\"%s\" is %s", n[0], *n[1] ? n[1] : "no headset we know");
 }
 
 // Where a camera really looks and sits has to survive the way its headset writes that down
-void Cameras(room::Headset headset, Optics::Headset kind) {
+void Cameras(room::Headset headset, const char *module) {
   static SteamVR steamvr;
   vr::InitServerDriverContext(&steamvr);
   Optics optics;
   std::string error;
   const std::string calibration = room::Calibration(headset);
   if (!Check(optics.Load(calibration, &error), "the calibration loads %s", error.c_str())) return;
-  Check(optics.headset() == kind, "it's known whose it is");
+  Check(optics.parser() == module, "it's known whose it is");
   for (int cam = 0; cam < 4; cam++) {
     const room::Camera real = room::CameraOf(headset, cam);
     M3 R;
@@ -55,12 +61,16 @@ void Cameras(room::Headset headset, Optics::Headset kind) {
     Check(seen > 60 && worst < 0.01, "...and a light's place in the picture fits its direction (%d places, %.4f pixels off at most)", seen, worst);
   }
   // the Cameras page needs the pictures' sizes
-  lhs::Init([](const std::string &) {});
-  lhs::OnCalibration(calibration);
-  Sync sync(SyncConfig{}, [](const std::string &) {});
-  HeadsetLink link(&sync, [](const std::string &) {}, [](double, const std::string &) {});
-  for (int cam = 2; cam < 4; cam++) lhs::OnLine(10, room::Picture(optics, cam, {}, *new room::Random(1)).Line(1, 9));
-  lhs::Tick(11, sync, link, [] {});
+  struct Quiet : EventSink {
+    void OnEvent(const Event &) override {}
+  } quiet;
+  Engine engine(Engine::Config{}, quiet);
+  engine.SetRig(calibration, &error);
+  std::unique_ptr<ServiceExtension> dashboard = MakeLocalSources().extension;
+  dashboard->OnStart(engine, "");
+  room::Random random(1);
+  for (int cam = 2; cam < 4; cam++) dashboard->OnLine(10, room::Picture(optics, cam, {}, random).Line(1, 9));
+  dashboard->OnTick(11, engine, LinkStatus(), StationSnapshot(), {});
   HANDLE map = OpenFileMappingW(FILE_MAP_READ, FALSE, LHS_SHM_NAME);
   const LhsExtra *shared = map ? (const LhsExtra *)MapViewOfFile(map, FILE_MAP_READ, 0, 0, sizeof(LhsExtra)) : nullptr;
   if (!Check(shared && shared->ncam == 4, "the dashboard gets four cameras")) return;
@@ -95,11 +105,11 @@ void BrokenCalibration() {
 
 std::vector<test::Case> test::HeadsetTests() {
   return {{"headsets/names", Names},
-          {"headsets/steam-frame", [] { Cameras(room::kSteamFrame, Optics::kFrame); }},
-          {"headsets/quest-pro", [] { Cameras(room::kQuestPro, Optics::kQuest); }},
-          {"headsets/quest-2", [] { Cameras(room::kQuest2, Optics::kQuest); }},
-          {"headsets/pico-4", [] { Cameras(room::kPico4, Optics::kPico); }},
-          {"headsets/pico-4-ultra", [] { Cameras(room::kPico4Ultra, Optics::kPicoUltra); }},
-          {"headsets/galaxy-xr", [] { Cameras(room::kGalaxyXR, Optics::kGalaxyXR); }},
+          {"headsets/steam-frame", [] { Cameras(room::kSteamFrame, "frame"); }},
+          {"headsets/quest-pro", [] { Cameras(room::kQuestPro, "quest"); }},
+          {"headsets/quest-2", [] { Cameras(room::kQuest2, "quest"); }},
+          {"headsets/pico-4", [] { Cameras(room::kPico4, "pico"); }},
+          {"headsets/pico-4-ultra", [] { Cameras(room::kPico4Ultra, "pico_ultra"); }},
+          {"headsets/galaxy-xr", [] { Cameras(room::kGalaxyXR, "galaxy_xr"); }},
           {"headsets/broken-calibration", BrokenCalibration}};
 }

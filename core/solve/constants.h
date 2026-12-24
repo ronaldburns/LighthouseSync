@@ -61,6 +61,8 @@ constexpr double kMirrorWait = 60.0;
 // The camera level (Solver::Level, Solver::LevelAxis).
 constexpr double SIG_LEVEL = 1.0 / kDeg;   // rad. Prior of the tilt step.
 constexpr double COND_LEVEL = 0.1 / kDeg;  // rad. The sightings pin the tilt when its standard deviation is under this.
+constexpr double LEVEL_WIDE = 16.0;        // deg. The first gate for a room tilted far.
+constexpr double LEVEL_WIDE_MIN = 4.0;     // deg. The least tilt believed from it.
 constexpr double LEVEL_MED = 0.3;          // deg. Largest median miss of a level reading.
 constexpr int LEVEL_STATIONS = 3;          // stations with LEVEL_CELLS inlier cells a level reading needs.
 constexpr int LEVEL_CELLS = 3;

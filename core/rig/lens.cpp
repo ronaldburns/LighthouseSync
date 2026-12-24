@@ -18,6 +18,7 @@ const ModelInfo kModels[] = {
     {LensModel::Fisheye62, "fisheye62", 6, 2},
     {LensModel::Kb4, "kb4", 4, 0},
     {LensModel::PinholeXY, "pinhole_xy", 6, 2},
+    {LensModel::Omni, "omni", 3, 2},
 };
 
 const ModelInfo &Info(LensModel m) {
@@ -37,6 +38,37 @@ void DistortAngle6(const Lens &l, double a, double b, double &u, double &v) {
   v = vv + d * vv + r2 * p[1];
 }
 
+// Omni: the distortion of a point projected from the sphere.
+void DistortRadTan(const Lens &l, double x, double y, double &u, double &v) {
+  double r2 = x * x + y * y, rad = 1 + r2 * (l.k[0] + r2 * l.k[1]);
+  u = x * rad + 2 * l.p[0] * x * y + l.p[1] * (r2 + 2 * x * x);
+  v = y * rad + l.p[0] * (r2 + 2 * y * y) + 2 * l.p[1] * x * y;
+}
+
+bool UnprojectOmni(const Lens &l, double tu, double tv, V3 &d) {
+  double x = tu, y = tv;
+  const double h = 1e-7;
+  for (int i = 0; i < 30; i++) {
+    double u, v, ua, va, ub, vb;
+    DistortRadTan(l, x, y, u, v);
+    DistortRadTan(l, x + h, y, ua, va);
+    DistortRadTan(l, x, y + h, ub, vb);
+    double eu = u - tu, ev = v - tv;
+    double J11 = (ua - u) / h, J21 = (va - v) / h, J12 = (ub - u) / h, J22 = (vb - v) / h;
+    double det = J11 * J22 - J12 * J21;
+    x -= (J22 * eu - J12 * ev) / det;
+    y -= (-J21 * eu + J11 * ev) / det;
+  }
+  const double xi = l.k[2], r2 = x * x + y * y, under = 1 + (1 - xi * xi) * r2;
+  if (!(under >= 0)) return false;  // past what the lens sees
+  const double s = (xi + std::sqrt(under)) / (r2 + 1);
+  d = {s * x, s * y, s - xi};
+  const double n = norm(d);
+  if (!std::isfinite(n) || !(n > 0) || !(d.z > 0)) return false;
+  d = d * (1 / n);
+  return true;
+}
+
 }  // namespace
 
 const char *LensModelName(LensModel m) { return Info(m).name; }
@@ -54,10 +86,15 @@ int LensRadialTerms(LensModel m) { return Info(m).radial; }
 int LensTangentialTerms(LensModel m) { return Info(m).tangential; }
 
 // fisheye62, kb4 and pinhole_xy share DistortAngle6.
-void Lens::Distort(double a, double b, double &u, double &v) const { DistortAngle6(*this, a, b, u, v); }
+void Lens::Distort(double a, double b, double &u, double &v) const {
+  if (model != LensModel::Omni) return DistortAngle6(*this, a, b, u, v);
+  const double under = 1 + k[2] * std::sqrt(a * a + b * b + 1);
+  DistortRadTan(*this, a / under, b / under, u, v);
+}
 
 bool Lens::Unproject(double px, double py, V3 &d) const {
   double tu = (px - cx) / fx, tv = (py - cy) / fy;
+  if (model == LensModel::Omni) return UnprojectOmni(*this, tu, tv, d);
   double rd = std::hypot(tu, tv), th = std::min(std::max(rd, 0.0), 1.5);
   double s = rd > 1e-12 ? std::tan(th) / rd : 1.0, a = tu * s, b = tv * s;
   const double h = 1e-6;

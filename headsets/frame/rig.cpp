@@ -120,6 +120,7 @@ bool Parse(const JVal &root, CameraRig &rig, RigTraits &traits, std::string *err
   traits.exact_time = true;
   traits.dim_dots = true;
   traits.every_frame = true;
+  traits.steady_poses = true;  // 170 a second; a streamed Quest's come late, early and stale
   return true;
 }
 

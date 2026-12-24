@@ -1,0 +1,2 @@
+{ "id": "pico",
+  "models": [ { "name": "Pico 4", "codenames": ["PICOA8110", "Phoenix"], "hmd_names": ["pico4", "a8110", "phoenix"] } ] }
