@@ -124,8 +124,8 @@ release, and a picture of every dashboard page. If a test fails, what the tests 
 The Upstream Sync workflow looks at LHSync every day. When there's something new, it opens an issue with the commits, says
 which files conflict, and has the commands to merge them. It closes the issue once they're in `master`.
 
-It isn't a pull request because LHSync's repository isn't a fork of the same one, and GitHub only takes those from there.
-Nothing of LHSync's runs before somebody has read it.
+It isn't a pull request, because conflicts couldn't be solved in one that comes straight from LHSync, and its tests would
+run LHSync's changes before somebody has read them.
 
 Merge with **Create a merge commit**, so the next merge doesn't conflict with rewritten commits.
 

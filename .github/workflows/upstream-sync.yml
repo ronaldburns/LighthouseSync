@@ -26,9 +26,9 @@ env:
   GH_REPO: ${{ github.repository }}
 
 jobs:
-  # Opens an issue when upstream has something new, and closes it once it's merged. Not a pull request: GitHub only takes
-  # those from the same network of forks, which LHSync's repository isn't in, and this token can't push a branch with
-  # changed workflow files. Nothing of upstream's is run here
+  # Opens an issue when upstream has something new, and closes it once it's merged. Not a pull request: one straight from
+  # upstream has no branch here to solve conflicts on, and this token can't push one with changed workflow files. Nothing
+  # of upstream's is run here
   check:
     runs-on: ubuntu-latest
     steps:
