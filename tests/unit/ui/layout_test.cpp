@@ -265,7 +265,7 @@ TEST_CASE("modules: rectangles and baselines") {
   // One row per module with an install method the app runs, LHSync's own by title: the root module row at 156, the
   // ssh_script row at 234.
   CHECK(HasCard(rc, 156));
-  CHECK(FindTextAt(rc, "Quest Pro, Quest 3, Quest 3S, Quest 2", 132, 199));
+  CHECK(FindTextAt(rc, "Quest Pro, Quest 3, Quest 3S, Quest 2, Quest 1", 132, 199));
   CHECK(FindRect(rc, DrawOp::StrokeRect, Rect{83, 184, 26, 15}, 4.5f));
   const DrawOp *install = FindRect(rc, DrawOp::FillRect, Rect{1100, 170, 100, 44}, 6);
   REQUIRE(install);

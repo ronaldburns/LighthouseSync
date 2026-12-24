@@ -2,6 +2,7 @@
 #pragma once
 #include <atomic>
 #include <cstdint>
+#include <deque>
 #include <mutex>
 #include <vector>
 
@@ -28,6 +29,14 @@ struct PoseBreak {
   double dy_m = 0;    // m, height change across the break
   Quat qa, qb;        // the poses either side
   V3 pa, pb;          // m
+};
+
+// The headset space moved between two poses while the head went on as it was: what was at p is at Ry(yaw) p + move from t on.
+struct PoseShift {
+  double t = 0;    // s, time of the first pose after it
+  double yaw = 0;  // rad
+  V3 move;         // m
+  double dist_m = 0;  // m, how far the head's place moved
 };
 
 // Break rules. A jump: from one pose to the next the rotation exceeds 5 deg + 500 deg/s * dt or the distance exceeds
@@ -61,6 +70,20 @@ class PoseHistory {
     std::lock_guard<std::mutex> g(m_);
     i_ = 0;
     pend_ = 0;
+    last_.clear();
+    shifts_.clear();
+  }
+  // Looks for shifts of the headset space, for a source with a steady rate (RigTraits::steady_poses).
+  void FindShifts(bool on) {
+    std::lock_guard<std::mutex> g(m_);
+    find_shifts_ = on;
+    last_.clear();
+  }
+  std::vector<PoseShift> TakeShifts() {
+    std::lock_guard<std::mutex> g(m_);
+    std::vector<PoseShift> s;
+    s.swap(shifts_);
+    return s;
   }
 
  private:
@@ -74,6 +97,10 @@ class PoseHistory {
   bool Back(const PoseSample &s) const;
   void Settle();
   void Break(const PoseSample &a, const PoseSample &b);
+  bool find_shifts_ = false;
+  std::deque<PoseSample> last_;  // the newest poses, for FindShift
+  std::vector<PoseShift> shifts_;
+  void FindShift(const PoseSample &s);
 };
 
 }  // namespace lhsync

@@ -72,11 +72,6 @@ fs::path U8(const std::string &p) {
 
 }  // namespace
 
-bool Host::Wait(double s) {
-  platform::SleepMs((int)(s * 1000) + 1);
-  return false;
-}
-
 struct Service::Impl : HostPoseSink, EventSink {
   Host &host;
   ServiceOptions opt;

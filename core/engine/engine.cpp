@@ -953,6 +953,15 @@ void EngineCore::DropBefore(double t) {
   timing_.DropBefore(t + pose_delay_);
 }
 
+// The headset space moved at t: the alignment, and what hangs on it, go along.
+void EngineCore::CarrySpace(double t, double yaw, V3 move, double dist_m) {
+  solver_.Carry(t, yaw, move);
+  if (dist_m >= kShiftKept || std::fabs(yaw) * kDeg >= kShiftKeptDeg) DropBefore(t);
+  if (!have_applied_) return;
+  V3 tt = Ry(yaw) * V3{applied_[1], applied_[2], applied_[3]} + move;
+  applied_ = X4{applied_[0] + yaw, tt.x, tt.y, tt.z};
+}
+
 // A jump between two poses under kBrkJumpGap apart: the head stayed, the headset space moved by J = pose_b *
 // pose_a'^-1, pose_a' the pose before the jump moved on to pose_b's time by its motion over the kJumpVelSpan before it.
 bool EngineCore::CarryJump(const PoseBreak &pb) {
@@ -968,13 +977,7 @@ bool EngineCore::CarryJump(const PoseBreak &pb) {
   }
   M3 K = ToM3(pb.qb) * T(ToM3(qa));
   double yaw = std::atan2(K.m[0][2] - K.m[2][0], K.m[0][0] + K.m[2][2]);
-  V3 tj = pb.pb - Ry(yaw) * pa;
-  solver_.Carry(pb.t, yaw, tj);
-  DropBefore(pb.t);
-  if (have_applied_) {
-    V3 tt = Ry(yaw) * V3{applied_[1], applied_[2], applied_[3]} + tj;
-    applied_ = X4{applied_[0] + yaw, tt.x, tt.y, tt.z};
-  }
+  CarrySpace(pb.t, yaw, pb.pb - Ry(yaw) * pa, pb.dist_m);
   emit_("head.pose_break", {FNum("gap_s", pb.gap_s, 2), FNum("jump_cm", pb.dist_m * 100, 0),
                             FNum("turn_deg", pb.deg, 1), FBool("carried", true), FNum("carried_yaw_deg", yaw * kDeg, 1)});
   return true;
@@ -1000,6 +1003,15 @@ Transform EngineCore::TickStep(double now) {
   if (int src = hmd_src_; src != hmd_said_) {
     hmd_said_ = src;
     emit_("head.source", {FStr("source", src == 2 ? "headset_clock" : "host")});
+  }
+  for (const PoseShift &s : poses_.TakeShifts()) {
+    CarrySpace(s.t, s.yaw, s.move, s.dist_m);
+    shift_t_ = s.t;
+    emit_("head.space_moved", {FNum("jump_cm", s.dist_m * 100, 1), FNum("yaw_deg", s.yaw * kDeg, 2)});
+  }
+  if (int b = poses_.brk_id(); b != brk_seen_) {
+    PoseBreak pb = poses_.last_break();
+    if (pb.t == shift_t_) brk_seen_ = b;  // carried above
   }
   if (int b = poses_.brk_id(); b != brk_seen_) {
     PoseBreak pb = poses_.last_break();

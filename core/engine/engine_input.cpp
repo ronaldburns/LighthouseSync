@@ -19,6 +19,7 @@ bool EngineCore::SetCalibration(const std::string &json, std::string *err) {
   rig_ = rig;
   traits_ = traits;
   have_optics_ = true;
+  poses_.FindShifts(traits_.steady_poses);
   std::string left_out = rig_.Unused();
   if (!left_out.empty()) emit_("rig.cameras_unused", {FStr("cameras", left_out)});
   // The frame grid uses the rig's listed periods; learned when the list is empty or learn_grid is set.

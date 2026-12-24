@@ -37,6 +37,9 @@ constexpr double kBodyStepMax = 0.5;   // s. A step between two kept positions l
 // Frame timing and pose delay.
 constexpr double kLagFallback = 0.005;       // s. Poll lag taken off a frame time while the frame grid is unknown.
 constexpr double kPoseDelayArrival = 0.020;  // s. Pose delay with the arrival clock (recordings without round trips).
+// A move of the headset space smaller than this keeps the timing records and the worn devices' places from before it.
+constexpr double kShiftKept = 0.02;     // m
+constexpr double kShiftKeptDeg = 1.0;   // deg
 // A station of the runtime that moved this much: the reference frame follows at once, not at the next step.
 constexpr double kStationJump = 0.002;     // m
 constexpr double kStationJumpDeg = 0.05;   // deg

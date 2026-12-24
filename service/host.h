@@ -1,7 +1,9 @@
 // Host: the VR runtime LHSync runs under, as the service sees it.
 #pragma once
+#include <chrono>
 #include <cstdint>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -72,7 +74,10 @@ class Host {
   // Fills in station channels and generations that s lacks.
   virtual void Complete(StationSnapshot & /*s*/) {}
   // Waits up to s seconds. true: a base station jumped meanwhile (every lighthouse device jumped with it).
-  virtual bool Wait(double s);
+  virtual bool Wait(double s) {
+    std::this_thread::sleep_for(std::chrono::duration<double>(s));
+    return false;
+  }
   // The transform for the lighthouse devices, each worker tick (20 Hz).
   virtual void Apply(const Transform &x, bool hide_unplaced) = 0;
   // Warning codes for the status message ("restart_steamvr", "space_calibrator_loaded", "origin_offset_changed").

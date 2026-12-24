@@ -29,6 +29,7 @@ struct Plan {
   double length;
   std::vector<double> turns;  // SteamVR turns its lighthouse space, by 1.8 degrees there and back
   double jump = 1e9;          // the headset's own space moves, by 6 degrees and 12 cm
+  double size = 1;            // or so much of that
 };
 
 double QpcNow() { return platform::MonotonicSeconds(); }
@@ -90,6 +91,7 @@ class PoseTest : public EventSink {
 
   // placed: whether to wait until the driver has put the tracker in its place
   bool Run(const Plan &plan, bool placed = true) {
+    size_ = plan.size;
     std::atomic<bool> stop{false};
     std::thread cameras([&] {
       room::Random random(2);
@@ -138,10 +140,10 @@ class PoseTest : public EventSink {
     }
   }
 
-  void CheckJump() const {
-    const double before = Worst(jumped_at_ - 1, jumped_at_), later = Worst(jumped_at_ + 1, jumped_at_ + 8);
-    Check(before < 0.02, "before the jump, the tracker is %.1f cm off at most", before * 100);
-    Check(later < 0.03, "from a second after it, %.1f cm", later * 100);
+  void CheckJump(double wait, double most) const {
+    const double before = Worst(jumped_at_ - 1, jumped_at_), at = Worst(jumped_at_, jumped_at_ + wait), later = Worst(jumped_at_ + wait, jumped_at_ + 8);
+    Check(before < 0.02, "before the jump, the tracker is %.2f cm off at most", before * 100);
+    Check(later < before + most, "then %.2f cm, and %.2f cm from %.1f s after it", at * 100, later * 100, wait);
   }
 
   void CheckUntouched() const {
@@ -160,7 +162,7 @@ class PoseTest : public EventSink {
     d.number = {{vr::Prop_DeviceClass_Int32, kind}};
   }
 
-  static Pose Jumped(const Pose &p) { return {Ry(6 / kDeg) * p.R, Ry(6 / kDeg) * p.p + V3{0.1, 0.03, -0.05}}; }
+  Pose Jumped(const Pose &p) const { return {Ry(size_ * 6 / kDeg) * p.R, Ry(size_ * 6 / kDeg) * p.p + V3{0.1, 0.03, -0.05} * size_}; }
 
   void Report(uint32_t device, const Pose &at) {
     const Quat q = ToQuat(at.R);
@@ -215,7 +217,7 @@ class PoseTest : public EventSink {
   std::unique_ptr<ServiceExtension> dashboard_;
   std::unique_ptr<Host> host_;
   std::unique_ptr<Service> service_;
-  double jumped_at_ = 0;
+  double jumped_at_ = 0, size_ = 1;
   std::vector<double> turned_at_;
   V3 sent_, wanted_;
   std::vector<Got> got_;
@@ -234,7 +236,15 @@ void SpaceTurns() {
 void HeadsetJumps() {
   static PoseTest t("vrlink");
   if (!t.Start()) return;
-  if (t.Run({20, {}, 10})) t.CheckJump();
+  if (t.Run({20, {}, 10})) t.CheckJump(1, 0.02);
+  t.Stop();
+}
+
+// It corrects its own tracking by a centimeter or two, which you feel as a small tug
+void HeadsetNudges() {
+  static PoseTest t("vrlink");
+  if (!t.Start()) return;
+  if (t.Run({14, {}, 4, 0.12})) t.CheckJump(0.2, 0.003);
   t.Stop();
 }
 
@@ -249,5 +259,5 @@ void WiredHeadset() {
 }  // namespace
 
 std::vector<test::Case> test::PoseTests() {
-  return {{"poses/steamvr-turns-its-space", SpaceTurns}, {"poses/headset-jumps", HeadsetJumps}, {"poses/wired-headset", WiredHeadset}};
+  return {{"poses/steamvr-turns-its-space", SpaceTurns}, {"poses/headset-jumps", HeadsetJumps}, {"poses/headset-nudges", HeadsetNudges}, {"poses/wired-headset", WiredHeadset}};
 }

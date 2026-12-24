@@ -17,9 +17,66 @@ bool PoseJump(const PoseSample &a, const PoseSample &b, bool *rot = nullptr, boo
 
 }  // namespace
 
+void PoseHistory::FindShift(const PoseSample &s) {
+  constexpr int K = kShiftPoses, N1 = 2 * K + 1;  // steps: K, the one looked at, K
+  if (!last_.empty() && s.t <= last_.back().t) return;
+  last_.push_back(s);
+  if ((int)last_.size() > N1 + 1) last_.pop_front();
+  if ((int)last_.size() < N1 + 1) return;
+  double m[N1], dt[N1];
+  V3 v[N1], w[N1];  // m/s, rad/s
+  const double mid = (last_[K].t + last_[K + 1].t) / 2;
+  for (int i = 0; i < N1; i++) {
+    const PoseSample &a = last_[i], &b = last_[i + 1];
+    dt[i] = b.t - a.t;
+    if (dt[i] > kShiftStep) return;
+    m[i] = ((a.t + b.t) / 2 - mid) * 100;
+    v[i] = (b.p - a.p) * (1 / dt[i]);
+    w[i] = RotVec(ToM3(b.q) * T(ToM3(a.q))) * (1 / dt[i]);
+  }
+  // The head's own motion there: a parabola through the other steps' speeds.
+  double A[3][3] = {};
+  for (int r = 0; r < 3; r++)
+    for (int k = 0; k < 3; k++)
+      for (int i = 0; i < N1; i++)
+        if (i != K) A[r][k] += std::pow(m[i], r + k);
+  const V3 c0{A[0][0], A[1][0], A[2][0]}, c1{A[0][1], A[1][1], A[2][1]}, c2{A[0][2], A[1][2], A[2][2]};
+  const double det = dot(c0, cross(c1, c2));
+  if (std::fabs(det) < 1e-12) return;
+  const V3 r0 = cross(c1, c2) * (1 / det), r1 = cross(c2, c0) * (1 / det), r2 = cross(c0, c1) * (1 / det);  // rows of A^-1
+  // The step looked at, less that; noise: how far the others are off it.
+  auto off = [&](const V3 *y, double &noise) {
+    V3 s0{}, s1{}, s2{};
+    for (int i = 0; i < N1; i++)
+      if (i != K) {
+        s0 += y[i];
+        s1 += y[i] * m[i];
+        s2 += y[i] * (m[i] * m[i]);
+      }
+    const V3 a = s0 * r0.x + s1 * r0.y + s2 * r0.z, b = s0 * r1.x + s1 * r1.y + s2 * r1.z, q = s0 * r2.x + s1 * r2.y + s2 * r2.z;
+    double e = 0;
+    for (int i = 0; i < N1; i++)
+      if (i != K) {
+        const V3 d = y[i] - a - b * m[i] - q * (m[i] * m[i]);
+        e += dot(d, d);
+      }
+    noise = std::sqrt(e / (2 * K)) * dt[K];
+    return (y[K] - a) * dt[K];
+  };
+  double np, nr;
+  const V3 dp = off(v, np), dr = off(w, nr);
+  const double yaw = dr.y;
+  if (norm(dp) < std::max(kShiftFar, kShiftNoise * np) &&
+      std::fabs(yaw) * kDeg < std::max(kShiftTurn, kShiftNoise * nr * kDeg))
+    return;
+  const PoseSample &b = last_[K + 1];
+  shifts_.push_back({b.t, yaw, b.p - Ry(yaw) * (b.p - dp), norm(dp)});
+}
+
 void PoseHistory::Add(double t, const Quat &q, V3 p) {
   std::lock_guard<std::mutex> g(m_);
   PoseSample s{t, q, p};
+  if (find_shifts_) FindShift(s);
   if (i_) {
     const PoseSample &l = ring_[(i_ - 1) % N];
     if (t - l.t <= 0) return;

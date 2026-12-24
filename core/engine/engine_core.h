@@ -259,6 +259,8 @@ class EngineCore {
   void ClearAlignment();
   void Retime(double old_e, double new_e);
   bool CarryJump(const PoseBreak &pb);
+  void CarrySpace(double t, double yaw, V3 move, double dist_m);  // dist_m: how far the head's place moved
+  double shift_t_ = -1e18;  // s, the last PoseShift carried
   void DropBefore(double t);
   // raw: the stations as the source gives them (the frame follows these); placed_: as the solver gets them.
   void LevelStep(const std::map<std::string, std::pair<V3, M3>> &raw, double now);

@@ -34,7 +34,7 @@ int Usage() {
   fprintf(stderr,
           "usage: lhsync_replay <recording> [--legacy-calib <file>] [--dir <folder>] [--out <file>] [--xf <file>]\n"
           "                     [--events <file>] [--digest <file>] [--record <file>] [--metrics <file>]\n"
-          "                     [--learn-timing]\n"
+          "                     [--learn-timing] [--pose-delay <ms>]\n"
           "       lhsync_replay <recording> --gravity [--out <file>] [--metrics <file>]\n"
           "       lhsync_replay --list-headsets\n");
   return 2;
@@ -414,6 +414,7 @@ int main(int argc, char **argv) {
   if (argc == 2 && strcmp(argv[1], "--list-headsets") == 0) return ListHeadsets();
   std::string log, calib, dir, outp, xfp, digestp, eventsp, recordp, metricsp;
   bool gravity = false, learn_timing = false;
+  double pose_delay_ms = -1;
   double start = 0, stop = INFINITY;
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
@@ -427,6 +428,7 @@ int main(int argc, char **argv) {
     else if (a == "--metrics" && i + 1 < argc) metricsp = argv[++i];
     else if (a == "--gravity") gravity = true;
     else if (a == "--learn-timing") learn_timing = true;
+    else if (a == "--pose-delay" && i + 1 < argc) pose_delay_ms = atof(argv[++i]);
     else if (a == "--start" && i + 1 < argc) start = atof(argv[++i]);
     else if (a == "--stop" && i + 1 < argc) stop = atof(argv[++i]);
     else if (a.size() > 2 && a.compare(0, 2, "--") == 0) return Usage();
@@ -488,6 +490,7 @@ int main(int argc, char **argv) {
       return 1;
     }
   }
+  if (pose_delay_ms >= 0) engine.ForcePoseDelay(pose_delay_ms / 1000);
   Recorder recorder;
   sink.recorder = &recorder;
   auto on_first = [&](double pc) {
