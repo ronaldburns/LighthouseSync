@@ -94,7 +94,7 @@ def inside(pictures):
     app.get_style_manager().set_color_scheme(Adw.ColorScheme.PREFER_DARK)
     w = window.Window(app)
     w.present()
-    data, units = "$HOME/.local/share/questlhsync", "$HOME/.config/systemd/user"
+    lhsync, ours, units = "$HOME/.local/share/lhsync", "$HOME/.local/share/lighthousesync", "$HOME/.config/systemd/user"
 
     check(wait(lambda: title().startswith("Install LighthouseSync "), 60), f"it offers to install: \"{title()}\"")
     check(not w.remove.get_visible(), "...and not to remove what isn't there")
@@ -108,10 +108,12 @@ def inside(pictures):
     check(wait(lambda: not w.busy, 180) and title() == "Installed", f"then: \"{title()}\", {w.text_label.get_label()}")
     picture("installed")
     print(log())
-    check(there(f"[ \"$(cat {data}/lhs/version)\" = {tag} ]"), f"{tag} is on the headset")
-    check(there(f"[ -x {data}/lhsyncd ] && [ -x {data}/lighthousesync-panel ]"), "...with its programs")
-    check(there("systemctl --user is-enabled questlhsync.service lighthousesync-panel.service lighthousesync-update.timer lighthousesync-apply.service"), "...which start by themselves, and keep up to date")
-    check(there(f"grep -q 'adddriver .*/questlhsync_frame' $HOME/vrpathreg.txt"), "...and SteamVR knows its driver")
+    check(there(f"[ \"$(cat {ours}/version)\" = {tag} ]"), f"{tag} is on the headset")
+    check(there(f"[ -x {lhsync}/lhsyncd ] && [ -x {ours}/lighthousesync-panel ]"), "...with its programs")
+    # one at a time: is-enabled is happy when any of them is
+    services = ("lhsync.service", "lighthousesync-panel.service", "lighthousesync-update.timer", "lighthousesync-apply.service")
+    check(all(there(f"systemctl --user is-enabled {s}") for s in services), "...which start by themselves, and keep up to date")
+    check(there(f"grep -q 'adddriver .*/lhsync_frame' $HOME/vrpathreg.txt"), "...and SteamVR knows its driver")
     check(there(f"sleep 2; [ \"$(systemctl --user show -P MainPID steamvr.service)\" != {steamvr} ] && systemctl --user is-active steamvr.service"), "SteamVR was restarted")
 
     machine.run("sh", "-c", "systemctl --user disable --now lighthousesync-update.timer")
@@ -129,8 +131,8 @@ def inside(pictures):
     question.emit("response", "remove")
     question.force_close()
     check(wait(lambda: not w.busy and title() == "Removed", 60), f"removed: \"{title()}\"")
-    check(not there(f"[ -e {data} ]") and not there(f"ls {units} | grep -E 'lhsync|lighthousesync'"), "...nothing of it is left on the headset")
-    check(there("grep -q 'removedriver .*/questlhsync_frame' $HOME/vrpathreg.txt"), "...and SteamVR forgot its driver")
+    check(not there(f"[ -e {lhsync} ] || [ -e {ours} ]") and not there(f"ls {units} | grep -E 'lhsync|lighthousesync'"), "...nothing of it is left on the headset")
+    check(there("grep -q 'removedriver .*/lhsync_frame' $HOME/vrpathreg.txt"), "...and SteamVR forgot its driver")
 
     # when something goes wrong: a release that isn't there
     w.tag = "v0.0.0"
