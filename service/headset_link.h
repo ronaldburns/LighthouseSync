@@ -1,6 +1,7 @@
 // Headset link: discovery of headset parts, the choice among them, and one TCP session at a time (link protocol 1).
 #pragma once
 #include <atomic>
+#include <functional>
 #include <mutex>
 #include <set>
 #include <string>
@@ -94,6 +95,8 @@ class HeadsetLink {
   HeadsetLink(const HeadsetLink &) = delete;
   HeadsetLink &operator=(const HeadsetLink &) = delete;
 
+  // f sees every line the headset part sends (link thread). Before Start.
+  void SetOnLine(std::function<void(double pc_recv, const std::string &line)> f) { on_line_ = std::move(f); }
   void Start();
   void Stop();
 
@@ -120,6 +123,7 @@ class HeadsetLink {
   LinkConfig cfg_;
   Engine &engine_;
   EventSink &events_;
+  std::function<void(double, const std::string &)> on_line_;
   std::thread th_;
   std::atomic<bool> run_{false}, wanted_{false}, drop_{false}, update_wanted_{false};
   mutable std::mutex m_;

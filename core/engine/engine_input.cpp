@@ -205,6 +205,7 @@ void EngineCore::Use(const Shot &f) {
   M3 R; V3 p;
   double w;
   if (!poses_.At(t, R, p) || !poses_.Speed(t, w)) { spots_.other += nb; return; }
+  if (on_dots_) on_dots_({f.pc, cam, R, p, &rig_, traits_.blob_px_max, solver_.dot_size(), &bl, nullptr});
   bool still = poses_.Still(t);
   {  // lamp spots against a still head pose (the frozen check)
     std::vector<std::pair<double, double>> big;

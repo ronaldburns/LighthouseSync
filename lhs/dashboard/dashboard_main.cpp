@@ -30,7 +30,7 @@
 
 #include <openvr.h>
 
-#include "../driver/json.h"
+#include "../common/json.h"
 #include "ble.h"
 #include "icon.h"
 #include "imgui.h"

@@ -20,7 +20,7 @@
 #include <thread>
 #include <vector>
 
-#include "../driver/json.h"
+#include "../common/json.h"
 #include "ui.h"
 
 namespace fs = std::filesystem;

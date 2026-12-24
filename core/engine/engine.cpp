@@ -284,6 +284,8 @@ EngineStatus Engine::GetStatus(double now) {
     ss.support = e.support;
     ss.seen_s = e.last_seen;
     ss.distance_m = e.dist;
+    ss.anchor = e.anchor;
+    ss.measured = e.measured;
     s.stations.push_back(ss);
   }
 
@@ -331,6 +333,19 @@ EngineStatus Engine::GetStatus(double now) {
   else if (s.locked) s.state = EngineState::Aligned;
   else s.state = EngineState::Acquiring;
   return s;
+}
+
+void Engine::SetOnDots(std::function<void(const DotFrame &)> f) { impl_->core->SetOnDots(std::move(f)); }
+
+bool Engine::Rig(CameraRig &rig) {
+  RigTraits traits;
+  return impl_->core->Rig(rig, traits);
+}
+
+SpotCounts Engine::Spots() { return impl_->core->spots(); }
+
+void Engine::PlacedStations(std::vector<std::string> &keys, std::vector<V3> &P, std::vector<V3> &Z) const {
+  impl_->core->PlacedStations(keys, P, Z);
 }
 
 void Engine::SetDigest(FILE *f) { impl_->core->SetDigest(f); }

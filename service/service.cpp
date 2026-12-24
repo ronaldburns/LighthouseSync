@@ -81,6 +81,7 @@ struct Service::Impl : HostPoseSink, EventSink {
   std::vector<std::unique_ptr<StationSource>> sources;
   std::vector<std::unique_ptr<ImuProvider>> providers;  // host-added first; the built-in ones appended at host start
   HeadSampleSource *head_source = nullptr;
+  ServiceExtension *extension = nullptr;
 
   LogFile log;
   Recorder recorder;
@@ -168,6 +169,7 @@ struct Service::Impl : HostPoseSink, EventSink {
     double t = e.t > 0 ? e.t : Now();
     log.Write(text);
     recorder.Write(t, "E " + text);
+    if (extension) extension->OnEvent(t, text);
     if (control.running()) {
       JsonWriter w;
       w.BeginObject().Key("type").Str("event").Key("t").Num(t).Key("code").Str(e.code ? e.code : "");
@@ -266,6 +268,7 @@ struct Service::Impl : HostPoseSink, EventSink {
     engine_cfg.data_dir = data_dir;
     engine = std::make_unique<Engine>(engine_cfg, *this);
     engine->SetRecorder(&recorder);
+    if (extension) extension->OnStart(*engine, data_dir);
     gravity = std::make_unique<GravityFilter>(data_dir, this);
     gravity->SetRecord([this](double t, const std::string &line) { recorder.Write(t, line); });
     gravity->SetTimeText([] { return LocalTimeText(); });
@@ -287,6 +290,7 @@ struct Service::Impl : HostPoseSink, EventSink {
     lc.silent_s = opt.link_silent_s;
     lc.fast_for_s = opt.search_fast_for_s;
     link = std::make_unique<HeadsetLink>(lc, *engine, *this);
+    if (extension) link->SetOnLine([this](double pc, const std::string &line) { extension->OnLine(pc, line); });
     link->SetHosts(settings.hosts);
     relay = std::make_unique<ControllerRelay>(host, *link);
     recorder.SetMeta(Now(), MetaJson(LinkStatus()));
@@ -318,6 +322,7 @@ struct Service::Impl : HostPoseSink, EventSink {
     if (serving) Emit("service.stopped", {});
     control.Stop();
     if (recorder.recording()) recorder.Close();
+    if (extension && engine) extension->OnStop();
     if (engine) engine->SetRecorder(nullptr);
     log.Close();
   }
@@ -345,6 +350,7 @@ struct Service::Impl : HostPoseSink, EventSink {
 
   void Tick(double now) {
     for (ControlCommand &c : control.TakeCommands()) Command(c);
+    if (extension) ExtensionCommands();
 
     if (now >= next_hmd) {
       next_hmd = now + kHmdEveryS;
@@ -403,6 +409,7 @@ struct Service::Impl : HostPoseSink, EventSink {
     Relay(now, mode, ls);
     if (sessions_seen > 0) {
       if (host_started) Stations(now);
+      if (extension) extension->OnTick(now, *engine, ls, stations_used, serial_of);
       Transform x = engine->Tick(now);
       if (!settings.enabled) x = Transform();
       relay->SetTransform(x);
@@ -478,6 +485,7 @@ struct Service::Impl : HostPoseSink, EventSink {
   }
 
   bool stations_level = false;
+  StationSnapshot stations_used;  // for the extension
 
   void Stations(double now) {
     StationSnapshot snap;
@@ -522,6 +530,7 @@ struct Service::Impl : HostPoseSink, EventSink {
     }
     stations_level = snap.level;
     engine->SetStations(snap);
+    if (extension) stations_used = snap;
   }
 
   std::string StateName(ActivationMode mode, const LinkStatus &ls, const EngineStatus &es) const {
@@ -577,6 +586,7 @@ struct Service::Impl : HostPoseSink, EventSink {
         in.engine.stations_listed == 2 && imu_sources_open_.load() == 0)
       in.warnings.push_back("level_none");
     control.Broadcast(StatusJson(in, false));
+    if (extension) extension->OnStatus(now, in);
     last_status = in;
     have_status = true;
   }
@@ -700,7 +710,20 @@ struct Service::Impl : HostPoseSink, EventSink {
   // ---------------------------------------------------------------------------------------------------------------
   // Commands
 
-  void Command(ControlCommand &c) {
+  // The extension's commands: as a control client's, with the reply to the extension.
+  static constexpr platform::EndpointServer::ClientId kExtensionClient = 0;
+  void ExtensionCommands() {
+    ControlCommand c;
+    while (extension->TakeCommand(c.msg)) {
+      const JVal *cmd = c.msg.get("cmd");
+      c.client = kExtensionClient;
+      c.cmd = cmd && cmd->t == JVal::Str ? cmd->s : std::string();
+      Command(c, true);
+      c = ControlCommand();
+    }
+  }
+
+  void Command(ControlCommand &c, bool from_extension = false) {
     std::string err;
     bool ok = true;
     const JVal &m = c.msg;
@@ -767,7 +790,8 @@ struct Service::Impl : HostPoseSink, EventSink {
       ok = false;
       err = c.cmd.empty() ? "cmd is missing" : "unknown command " + c.cmd;
     }
-    control.Reply(c.client, c.id, ok, err);
+    if (from_extension) extension->OnReply(ok, err);
+    else control.Reply(c.client, c.id, ok, err);
   }
 
   bool Set(const std::string &key, const JVal &value, std::string *err) {
@@ -874,6 +898,7 @@ void Service::AddImuProvider(std::unique_ptr<ImuProvider> provider) {
 }
 
 void Service::SetHeadSampleSource(HeadSampleSource *source) { impl_->head_source = source; }
+void Service::SetExtension(ServiceExtension *extension) { impl_->extension = extension; }
 
 bool Service::Start(std::string *error) {
   return impl_->started || impl_->Start(error);

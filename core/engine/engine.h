@@ -2,8 +2,10 @@
 // seen by the headset's tracking cameras.
 #pragma once
 #include <cstdio>
+#include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "core/engine/recorder.h"
 #include "core/engine/status.h"
@@ -12,6 +14,7 @@
 #include "core/math/mat.h"
 #include "core/math/quat.h"
 #include "core/math/vec.h"
+#include "core/rig/rig.h"
 #include "core/room/station_snapshot.h"
 #include "core/util/event.h"
 
@@ -23,6 +26,22 @@ struct HeadsetIdentity {
   std::string model;     // model name; "" unknown
   std::string firmware;
   std::string part;      // version of the headset part; "" for parts older than 2.0
+};
+
+// The camera spots so far, and what became of them.
+struct SpotCounts { long frames = 0, seen = 0, used = 0, still = 0, fast = 0, big = 0, other = 0, dim = 0, unsettled = 0; };
+
+// A short camera frame's spots, and the head pose they were seen from.
+struct DotFrame {
+  double pc = 0;                    // s, when it came in
+  int cam = 0;
+  M3 R;                             // headset space <- head
+  V3 p;
+  const CameraRig *rig = nullptr;
+  int blob_px_max = 0;              // px, larger blobs are no spots
+  double dot_size = 0;              // the dots' size learned (FromStation's lim)
+  const std::vector<Spot> *spots = nullptr;
+  const std::vector<char> *lamp = nullptr;  // 1: there in nearly every picture; nullptr or shorter: not told
 };
 
 class Engine {
@@ -76,6 +95,15 @@ class Engine {
   // Realign, and deletes room.json: the reference frame, the level and the measured station places.
   void ResetRoom();
   EngineStatus GetStatus(double now);
+
+  // For a view of the cameras. f runs on the link thread under the engine's lock: it calls nothing of the engine. Before
+  // the first frame.
+  void SetOnDots(std::function<void(const DotFrame &)> f);
+  bool Rig(CameraRig &rig);  // false before SetRig
+  SpotCounts Spots();
+  // Worker thread. The stations by key, their places in headset space and the way they face; P and Z are empty without
+  // an alignment.
+  void PlacedStations(std::vector<std::string> &keys, std::vector<V3> &P, std::vector<V3> &Z) const;
 
   // Tools (lhsync_replay).
   void SetDigest(FILE *f);

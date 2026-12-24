@@ -31,6 +31,8 @@ struct StationStatus {
   int support = 0;         // sightings of the station in the alignment
   double seen_s = -1;      // s since the last sighting; < 0: not seen in this session
   double distance_m = 0;   // m from the headset; 0 without an alignment
+  bool anchor = false;     // the reference frame hangs on it
+  bool measured = false;   // it is used where the cameras measured it (two-station rooms)
 };
 
 struct EngineStatus {

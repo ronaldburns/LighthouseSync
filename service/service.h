@@ -7,6 +7,7 @@
 #include "core/link/protocol.h"
 #include "core/util/event.h"
 #include "service/head_sample_source.h"
+#include "service/extension.h"
 #include "service/host.h"
 #include "service/imu/imu_provider.h"
 #include "service/stations/station_source.h"
@@ -45,6 +46,8 @@ class Service {
   void AddImuProvider(std::unique_ptr<ImuProvider> provider);
   // source outlives the service.
   void SetHeadSampleSource(HeadSampleSource *source);
+  // extension outlives the service.
+  void SetExtension(ServiceExtension *extension);
 
   // Starts the worker, the control server and the log file.
   bool Start(std::string *error);

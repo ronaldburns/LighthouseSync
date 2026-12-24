@@ -18,6 +18,7 @@
 #include "core/math/quat.h"
 #include "core/math/vec.h"
 #include "core/engine/constants.h"
+#include "core/engine/engine.h"
 #include "core/engine/headset_state.h"
 #include "core/engine/transform.h"
 #include "core/link/camera_frame.h"
@@ -109,11 +110,19 @@ class EngineCore {
   };
   Status GetStatus(double now);
   // The camera spots so far and what became of them.
-  struct Spots { long frames = 0, seen = 0, used = 0, still = 0, fast = 0, big = 0, other = 0, dim = 0, unsettled = 0; };
+  using Spots = SpotCounts;
   Spots spots() { std::lock_guard<std::mutex> g(net_); return spots_; }
   // The counts of to minus from as event fields.
   static void SpotFields(const Spots &from, const Spots &to, std::vector<Field> &f);
   const PoseHistory &poses() const { return poses_; }
+  void SetOnDots(std::function<void(const DotFrame &)> f) { on_dots_ = std::move(f); }
+  void PlacedStations(std::vector<std::string> &keys, std::vector<V3> &P, std::vector<V3> &Z) const {
+    std::vector<V3> S, Zs;
+    solver_.Stations(keys, S, Zs);
+    P.clear();
+    Z.clear();
+    if (solver_.has_x()) Solver::Predict(solver_.x(), S, Zs, P, Z);
+  }
   // Digest file: "F <n> <hash>" per processed camera frame, "T <t_ns> <hash>" per tick (FNV-1a, 16 hex digits).
   void SetDigest(FILE *f) { digest_ = f; }
   // Rig and traits in use; false before SetCalibration.
@@ -135,6 +144,7 @@ class EngineCore {
 
  private:
   std::function<void(const ProbeSighting &)> probe_;  // measuring tools; empty: none
+  std::function<void(const DotFrame &)> on_dots_;  // under net_
   FILE *digest_ = nullptr;
   long digest_frames_ = 0;
   struct FrameDigest {

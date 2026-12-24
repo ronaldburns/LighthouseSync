@@ -3,6 +3,7 @@
 #include <memory>
 #include <vector>
 
+#include "service/extension.h"
 #include "service/head_sample_source.h"
 #include "service/imu/imu_provider.h"
 #include "service/stations/station_source.h"
@@ -13,6 +14,7 @@ struct LocalSources {
   std::vector<std::unique_ptr<StationSource>> stations;
   std::vector<std::unique_ptr<ImuProvider>> imu;
   std::unique_ptr<HeadSampleSource> head;  // nullptr: none
+  std::unique_ptr<ServiceExtension> extension;  // nullptr: none
 };
 
 LocalSources MakeLocalSources();

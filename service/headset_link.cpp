@@ -465,6 +465,7 @@ bool HeadsetLink::Session(const HeadsetCandidate &c, size_t others) {
       std::string line = in.substr(pos, e - pos);
       pos = e + 1;
       if (!line.empty() && line.back() == '\r') line.pop_back();
+      if (on_line_) on_line_(rx, line);
       switch (KindOf(line)) {
         case LineKind::Frame: {
           if (fault) end_fault();

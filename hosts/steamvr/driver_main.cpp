@@ -43,12 +43,14 @@ class Provider : public vr::IServerTrackedDeviceProvider {
     }
     LocalSources local = MakeLocalSources();
     if (!head_) head_ = std::move(local.head);
+    if (!extension_) extension_ = std::move(local.extension);
     host_->Init();
     service_ = std::make_unique<Service>(*host_, ServiceOptions());
     log_.SetNext(service_->events());
     for (auto &s : local.stations) service_->AddStationSource(std::move(s));
     for (auto &p : local.imu) service_->AddImuProvider(std::move(p));
     service_->SetHeadSampleSource(head_.get());
+    service_->SetExtension(extension_.get());
     std::string error;
     if (!service_->Start(&error)) log_.OnEvent(Event{runtime_.Now(), "steamvr.service_failed", {FStr("error", error)}});
     return vr::VRInitError_None;
@@ -81,6 +83,7 @@ class Provider : public vr::IServerTrackedDeviceProvider {
   std::unique_ptr<Devices> devices_;
   std::unique_ptr<SteamVrHost> host_;
   std::unique_ptr<HeadSampleSource> head_;
+  std::unique_ptr<ServiceExtension> extension_;
   std::unique_ptr<Service> service_;
 };
 
