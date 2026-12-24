@@ -45,6 +45,7 @@ namespace {
 namespace fs = std::filesystem;
 
 constexpr double kTickS = 0.05;          // worker period, 20 Hz
+constexpr double kAppWithHostS = 2.0;    // s from the start until an app that comes with the host is started
 constexpr double kHmdEveryS = 0.5;       // Host::Hmd() reads, 2 Hz
 constexpr double kEndpointEveryS = 1.0;  // tries for a control endpoint another LHSync has
 constexpr double kStatusEveryS = 0.25;   // status messages, 4 Hz
@@ -111,6 +112,7 @@ struct Service::Impl : HostPoseSink, EventSink {
   HmdInfo hmd;
   double next_hmd = 0, next_status = 0, next_gravity = 0, next_devices = 0, next_host_start = 0;
   bool host_started = false, app_started = false;
+  double started_at = 0;  // s, when the worker started
   uint64_t sessions_seen = 0;
   std::string driver;
   std::map<std::string, std::string> serial_of;  // station device id -> serial
@@ -337,7 +339,7 @@ struct Service::Impl : HostPoseSink, EventSink {
       next_try = Now() + kEndpointEveryS;
       if (control.Start(endpoint, HelloJson(), nullptr, nullptr)) Serve();
     }
-    double next = Now();
+    double next = started_at = Now();
     while (run) {
       double now = Now();
       Tick(now);
@@ -409,7 +411,9 @@ struct Service::Impl : HostPoseSink, EventSink {
     if (!app_started && mode != ActivationMode::LighthouseHmd) {
       bool any = false, with = false;
       link->Remembered(&any, &with);
-      if (ShouldStartApp(mode, any, with)) {
+      // kAppWithHostS: by then the host knows a headset that is tracked by base stations
+      const bool with_host = extension && extension->AppWithHost() && now - started_at > kAppWithHostS;
+      if (with_host || ShouldStartApp(mode, any, with)) {
         app_started = true;
         Emit("app.start", {FStr("mode", ActivationModeName(mode))});
         host.StartApp();

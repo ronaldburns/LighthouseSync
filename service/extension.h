@@ -22,6 +22,8 @@ class ServiceExtension {
   virtual void OnStart(Engine & /*engine*/, const std::string & /*data_dir*/) {}
   // The engine is about to go.
   virtual void OnStop() {}
+  // true: the app starts with the host, before a headset is there. (Never with a headset tracked by base stations.)
+  virtual bool AppWithHost() const { return false; }
   // Link thread: every line the headset part sends, and the rig a calibration payload gave.
   virtual void OnLine(double /*pc_recv*/, const std::string & /*line*/) {}
   // Any thread.

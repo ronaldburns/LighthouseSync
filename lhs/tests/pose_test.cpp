@@ -37,11 +37,13 @@ double QpcNow() { return platform::MonotonicSeconds(); }
 // SteamVR's side of the driver, without starting the dashboard
 struct Host : SteamVrHost {
   using SteamVrHost::SteamVrHost;
-  void StartApp() override {}
+  void StartApp() override { started++; }
+  std::atomic<int> started{0};
 };
 
 class PoseTest : public EventSink {
  public:
+  // headset_system: "" for SteamVR without a headset
   explicit PoseTest(const char *headset_system) : random_(1), walk_(random_, {0, 1.6, 0}, {.9, .12, .8}) {
     timeBeginPeriod(1);
     SetPriorityClass(GetCurrentProcess(), NORMAL_PRIORITY_CLASS);  // ahead of the tests that needn't keep time
@@ -53,7 +55,7 @@ class PoseTest : public EventSink {
     }
     steamvr_.devices.resize(5);
     const bool wired = !strcmp(headset_system, "lighthouse");
-    Describe(kHeadset, headset_system, wired ? "Index" : "Steam Frame", "TEST-HEADSET", vr::TrackedDeviceClass_HMD);
+    if (*headset_system) Describe(kHeadset, headset_system, wired ? "Index" : "Steam Frame", "TEST-HEADSET", vr::TrackedDeviceClass_HMD);
     for (int i = 0; i < 3; i++) {
       Describe(kStation1 + i, "lighthouse", "Valve SR", stations_[i].serial.c_str(), vr::TrackedDeviceClass_TrackingReference);
       steamvr_.devices[kStation1 + i].text[vr::Prop_ModeLabel_String] = std::to_string(channels[i]);
@@ -83,6 +85,7 @@ class PoseTest : public EventSink {
     service_->SetExtension(dashboard_.get());
     return Check(service_->Start(&error), "the driver starts %s", error.c_str()) && optics_.Load(room::Calibration(), &error);
   }
+  int DashboardStarts() const { return host_->started; }
   void Stop() {
     service_->Stop();
     host_->Stop();
@@ -253,11 +256,21 @@ void WiredHeadset() {
   static PoseTest t("lighthouse");
   if (!t.Start()) return;
   if (t.Run({5}, false)) t.CheckUntouched();
+  Check(t.DashboardStarts() == 0, "the dashboard isn't started");
+  t.Stop();
+}
+
+// SteamVR is on, and the headset still off: the dashboard is what wakes the base stations
+void NoHeadset() {
+  static PoseTest t("");
+  if (!t.Start()) return;
+  Sleep(4000);
+  Check(t.DashboardStarts() == 1, "the dashboard is started with SteamVR (%d times)", t.DashboardStarts());
   t.Stop();
 }
 
 }  // namespace
 
 std::vector<test::Case> test::PoseTests() {
-  return {{"poses/steamvr-turns-its-space", SpaceTurns}, {"poses/headset-jumps", HeadsetJumps}, {"poses/headset-nudges", HeadsetNudges}, {"poses/wired-headset", WiredHeadset}};
+  return {{"poses/steamvr-turns-its-space", SpaceTurns}, {"poses/headset-jumps", HeadsetJumps}, {"poses/headset-nudges", HeadsetNudges}, {"poses/wired-headset", WiredHeadset}, {"poses/no-headset", NoHeadset}};
 }

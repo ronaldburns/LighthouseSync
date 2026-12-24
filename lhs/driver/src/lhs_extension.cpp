@@ -153,6 +153,9 @@ class Dashboard : public ServiceExtension {
     if (dots_) engine.SetOnDots([this](const DotFrame &f) { OnDots(f); });
   }
 
+  // The dashboard wakes the base stations and offers updates, headset or not
+  bool AppWithHost() const override { return true; }
+
   // ---- the headset's lines (link thread)
   void OnLine(double now, const std::string &line) override {
     std::lock_guard<std::mutex> g(line_m_);
