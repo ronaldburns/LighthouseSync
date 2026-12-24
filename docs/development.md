@@ -129,6 +129,9 @@ run LHSync's changes before somebody has read them.
 
 Merge with **Create a merge commit**, so the next merge doesn't conflict with rewritten commits.
 
+Since December 24, 2026 this repository is a fork of LHSync's. The one before it was a fork of QuestLHSync, and has the pull
+requests and releases up to 1.28.6: [LighthouseSync-old](https://github.com/ronaldburns/LighthouseSync-old).
+
 ## Making your own fork
 
 A fork builds and publishes its own releases, and copies installed from them update from your fork:
