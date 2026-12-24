@@ -2,7 +2,7 @@
 
 What LighthouseSync changed, newest first. The first two numbers of a version are the version of [LHSync](https://github.com/LHSync/LHSync/releases) it's built on, so 2.0.1 is LHSync 2.0 with LighthouseSync's own changes. Up to 1.28 that was [QuestLHSync](https://github.com/CreoleVR/QuestLHSync/releases), which LHSync replaced.
 
-## 2.0.1
+## 2.0.1 (2026-12-24)
 
 - **Built on LHSync 2.0,** the successor of QuestLHSync, which has ended. The dashboard, the tracking fixes, the extra headsets and the updates are all still here.
 - **Color cameras on a Steam Frame.** LHSync's new headset part corrects the SteamOS bug that made both upper tracking cameras send the same picture. Not tried with color cameras yet.
