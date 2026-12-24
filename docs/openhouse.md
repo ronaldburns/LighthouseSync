@@ -9,13 +9,14 @@ LighthouseSync doesn't install OpenHouse or change your dongles. For that, follo
 own instructions.
 
 > **Tested on real hardware** with OpenHouse 1.0.5, one dongle, two Vive trackers, four 2.0 base stations and a Steam
-> Frame, with LighthouseSync 1.28. Rooms with both 1.0 and 2.0 base stations, and several dongles, are only tested with simulated data so far.
+> Frame, most recently with LighthouseSync 2.0. Rooms with both 1.0 and 2.0 base stations, and several dongles, are only tested with simulated data so far.
 
 ## What LighthouseSync does with it
 
-- **The room.** The base stations' places come straight from the room OpenHouse builds. While
-  it still works out where they are or which way is level, the alignment waits. In a new room
-  that can take two minutes with a tracker or controller moving.
+- **The room.** The base stations' places come straight from the room OpenHouse builds. In a room
+  LighthouseSync knows, the alignment starts as soon as three base stations are placed. OpenHouse can
+  take minutes longer to call its room settled, over which way is level for example. In a new room,
+  the alignment is checked against the cameras first, and trackers are hidden until it fits.
 - **Uncertain base stations.** One that OpenHouse isn't sure of is left out until it is, without
   holding up the others. The Devices page says so.
 - **Bumps and resets.** If a base station is bumped or the room is reset, the alignment catches
@@ -43,7 +44,7 @@ can't do it.
 | The Overview page says | What to do |
 | --- | --- |
 | Waiting for OpenHouse's base stations | Move a tracker or controller around the room until OpenHouse has placed at least two. The Devices page shows how far it is. |
-| Waiting for OpenHouse's room to settle | Wait a few seconds, or up to two minutes in a new room, with a tracker or controller moving. |
+| Waiting for OpenHouse's room to settle | Move a tracker or controller around, and look at three base stations. With only two base stations, it can take two minutes. |
 
 Everything else is in [troubleshooting](troubleshooting.md).
 

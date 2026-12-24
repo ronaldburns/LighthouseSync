@@ -555,13 +555,13 @@
   "openhouse_unsettled_30s_epoch.frame_like": {
    "scenario": "openhouse_unsettled_30s_epoch.frame_like",
    "seed": 1,
-   "first_lock_s": 35.05,
-   "error_60s_cm": 3.92,
+   "first_lock_s": 31.05,
+   "error_60s_cm": 3.25,
    "error_60s_deg": 0.011,
    "error_end_cm": 3.1,
    "error_end_deg": 0.061,
    "off_10cm_s": 0,
-   "max_error_after_lock_cm": 6.06,
+   "max_error_after_lock_cm": 3.69,
    "state_end": "aligned",
    "frames": 18000,
    "spots": 7242
@@ -569,8 +569,8 @@
   "openhouse_unsettled_30s_epoch.quest_like": {
    "scenario": "openhouse_unsettled_30s_epoch.quest_like",
    "seed": 1,
-   "first_lock_s": 41.05,
-   "error_60s_cm": 3.87,
+   "first_lock_s": 31.05,
+   "error_60s_cm": 3.18,
    "error_60s_deg": 0.003,
    "error_end_cm": 3.28,
    "error_end_deg": 0.064,

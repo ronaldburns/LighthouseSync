@@ -98,13 +98,19 @@ Version 1.28.6 and LHSync 2.0.0 by itself give the same numbers on these walks, 
 started from a saved alignment, the second walk was 1.7 cm off, because it had kept a slightly different level from the
 walk before.
 
+**A third walk, with 2.0.1 itself,** in the same room with OpenHouse on 24 December 2026: 1.5 cm off in the middle case and
+2.4 cm or less 95% of the time, over two and a half minutes. The number for that walk is from the session as it was played.
+It also showed that LighthouseSync waited far too long for OpenHouse's room, which is fixed since.
+
 | When something changes | Without LighthouseSync's changes | With them |
 | --- | --- | --- |
 | SteamVR's space turns by 1.8°: how long trackers are off | 0.3 to 0.8 s, by up to 12 cm | About 2 ms |
 | The headset's space jumps by 1.6 cm | Off by that until new sightings correct it | Corrected within 0.2 s |
+| OpenHouse's room takes long to settle: first alignment, on that third walk | 188 seconds after the first base station | 48 seconds |
 | 16 simulated rooms full of lamps: a wrong alignment at some point | In 12 | In none |
 
-The first two rows are the whole driver running under a stand-in for SteamVR. The third is simulated, in rooms that
+The first two rows are the whole driver running under a stand-in for SteamVR. The third is the recording of that walk,
+played through both. The last is simulated, in rooms that
 LighthouseSync was tuned on and LHSync wasn't.
 
 **Read these with care:** it's one room, one headset and one set of base stations. Yours can do better or worse. Rooms with

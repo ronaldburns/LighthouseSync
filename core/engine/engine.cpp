@@ -187,7 +187,7 @@ void Engine::SetStations(const StationSnapshot &stations) {
   std::string text = impl_->Recording() ? StationsLine(stations) : std::string();
   impl_->core->SetStationsRaw(raw, stations.held);
   impl_->core->SetChannels(channels);
-  impl_->core->SetSourceInfo(StationOriginName(stations.origin), stations.room, stations.settled, stations.epoch);
+  impl_->core->SetSourceInfo(StationOriginName(stations.origin), stations.room, stations.settled, stations.steady, stations.epoch);
   bool changed;
   {
     std::lock_guard<std::mutex> g(impl_->snap_m);
@@ -254,7 +254,7 @@ EngineStatus Engine::GetStatus(double now) {
   s.head = st.head_still == 2 ? HeadMotion::Frozen : st.head_still == 1 ? HeadMotion::Still : HeadMotion::Moving;
 
   s.origin = snap.origin;
-  s.settled = snap.settled;
+  s.settled = snap.settled || impl_->core->room_used();
   s.stations_listed = (int)snap.stations.size();
   s.stations_placing = snap.placing;
   V3 head;
@@ -451,11 +451,13 @@ EngineCore::EngineCore(CoreConfig cfg, EmitFn emit)
 EngineCore::~EngineCore() { EngineProbe::Unregister(this); }
 
 // 4-DOF fit of the reference frame to headset space from the stations with a saved position.
-bool EngineCore::Seed(const std::map<std::string, V3> &raw, X4 &x, double &miss) {
+bool EngineCore::Seed(const std::map<std::string, V3> &raw, X4 &x, double &miss) { return Fit4(raw, saved_stations_, x, miss); }
+
+bool EngineCore::Fit4(const std::map<std::string, V3> &raw, const std::map<std::string, V3> &at, X4 &x, double &miss) {
   std::vector<V3> S, Q;
   for (auto &kv : raw) {
-    auto it = saved_stations_.find(kv.first);
-    if (it != saved_stations_.end()) { S.push_back(kv.second); Q.push_back(it->second); }
+    auto it = at.find(kv.first);
+    if (it != at.end()) { S.push_back(kv.second); Q.push_back(it->second); }
   }
   if (S.size() < 2) return false;
   x = YawFit(S, Q);
@@ -1050,21 +1052,38 @@ Transform EngineCore::TickStep(double now) {
       room_id_ = room_id_raw_;
       epoch = epoch_raw_;
     }
-    // A new epoch of the station source: it placed a station again.
+    // A new epoch of the station source: it placed a station again. Where the alignment had the stations in headset space
+    // tells later on whether only the room was turned or levelled, or a station really moved.
+    // A room that is steady but not settled may still be tilted, by some degrees when it is new. It is used if it is one
+    // from an earlier session, which the frame puts back as it was, or once three of its stations fit what the cameras see
+    // (proven_). Until then it is only tried: what comes out isn't shown.
+    int mapped = 0;
+    for (auto &kv : raw) mapped += (int)sfile_.ref.count(kv.first);
+    const bool known = sfile_.loaded && !room_id_.empty() && sfile_.room == room_id_ && mapped >= kRoomProof;
+    const bool source_settled = settled_, steady = stands_;
+    const bool settled = source_settled || (steady && (known || proven_)), trying = steady && !settled;
+    if (source_settled) proven_ = false;
+    if (settled && tried_) {  // the fit from the trial; the sightings stay, so the next one is there at once
+      if (source_settled) solver_.Forget();
+      tried_ = false;
+    }
+    used_ = settled;
+    bool placed_again = false;
+    double epoch_moved = 0;
+    std::map<std::string, V3> were;
     if (have_epoch_ && epoch != epoch_) {
-      double moved = 0;
-      bool same = raw.size() == epoch_places_.size();
+      placed_again = true;
       for (auto &kv : raw) {
         auto it = epoch_places_.find(kv.first);
-        if (it == epoch_places_.end()) same = false;
-        else moved = std::max(moved, norm(kv.second.first - it->second));
+        if (it != epoch_places_.end()) epoch_moved = std::max(epoch_moved, norm(kv.second.first - it->second));
       }
-      bool drop = !same || moved >= kEpochMoved;
-      if (drop) solver_.StationsMoved(now);
-      std::vector<Field> f{FInt("epoch", (int64_t)epoch)};
-      if (same) f.push_back(FNum("moved_mm", moved * 1000, 1));
-      f.push_back(FBool("sightings_dropped", drop));
-      emit_("station.epoch", f);
+      if (solver_.has_x() && epoch_moved >= kEpochMoved) {
+        std::vector<std::string> keys;
+        std::vector<V3> S, Z, P, Zp;
+        solver_.Stations(keys, S, Z);
+        Solver::Predict(solver_.x(), S, Z, P, Zp);
+        for (size_t i = 0; i < keys.size(); i++) were[keys[i]] = P[i];
+      }
     }
     if (!have_epoch_ || epoch != epoch_) {
       epoch_places_.clear();
@@ -1085,7 +1104,7 @@ Transform EngineCore::TickStep(double now) {
     rotors_ = rotors;
     // First run: the reference frame is pinned to the station nearest the origin, once the room is settled: OpenHouse hands
     // a new one out before it knows its level, up to 5 deg off.
-    if (!sfile_.loaded && !raw.empty() && settled_) {
+    if (!sfile_.loaded && !raw.empty() && settled) {
       auto best = raw.begin();
       for (auto it = raw.begin(); it != raw.end(); ++it)
         if (norm(it->second.first) < norm(best->second.first)) best = it;
@@ -1165,8 +1184,37 @@ Transform EngineCore::TickStep(double now) {
         emit_("align.seed_rejected", {FStr("reason", "fewer_than_2_saved")});
       }
     }
+    if (placed_again) {
+      // The same room, turned: the alignment that leaves the stations where they were. Else a station moved, and what was
+      // seen before goes, unless the room was still being placed: then only the source's idea of it changed.
+      X4 x;
+      double miss = kInf, off = were.empty() ? kInf : 0;  // off: from where they were, with the alignment as it is
+      const X4 is = solver_.x();
+      for (auto &kv : were)
+        if (auto c = cs.find(kv.first); c != cs.end()) off = std::max(off, norm(Ry(is[0]) * c->second + V3{is[1], is[2], is[3]} - kv.second));
+      const bool far = epoch_moved >= kEpochMoved && off >= kEpochMoved;  // a held frame turns back what the room was turned
+      const bool turned = far && Fit4(cs, were, x, miss) && miss < kSeedMiss;
+      const bool drop = far && !turned && was_settled_;
+      if (turned) solver_.Reset(x);
+      else if (drop) solver_.StationsMoved(now);
+      std::vector<Field> f{FInt("epoch", (int64_t)epoch), FNum("moved_mm", epoch_moved * 1000, 1), FBool("sightings_dropped", drop)};
+      if (turned) f.push_back(FBool("turned", true));
+      emit_("station.epoch", f);
+    }
+    was_settled_ = settled;
     if (have_applied_) solver_.SetShown(applied_);
-    StepStat st = solver_.Step(now);
+    const int fits = solver_.resets();
+    StepStat st = settled || trying ? solver_.Step(now) : solver_.Hold();
+    if (trying) {
+      tried_ = tried_ || solver_.resets() != fits;
+      int sure = 0;
+      for (auto &kv : st.per) sure += kv.second >= kLockInliers;
+      if (tried_ && sure >= kRoomProof && st.has_med && st.med < kTimingMed) {
+        proven_ = true;
+        tried_ = false;
+        emit_("room.proven", {FInt("stations", sure), FNum("median_deg", st.med, 3)});
+      }
+    }
     bool reset = solver_.resets() != resets_seen_;
     if (reset) { resets_seen_ = solver_.resets(); lock_time_ = now; }
     // Locked: two stations have 10 fitting sightings.
@@ -1234,12 +1282,12 @@ Transform EngineCore::TickStep(double now) {
       }
     }
     X4 x = solver_.x();
-    if (TwoFit(solver_.has_x(), st) && st.cond && st.has_med && st.med < kStateSaveMed && now - last_save_ > kStateSaveEvery) {
+    if (settled && TwoFit(solver_.has_x(), st) && st.cond && st.has_med && st.med < kStateSaveMed && now - last_save_ > kStateSaveEvery) {
       last_save_ = now;
       SaveState(x, cs);
     }
     // Pose delay estimate: every 15 s with a pinned alignment whose median miss is under 0.4 deg.
-    if (cfg_.learn_timing && solver_.has_x() && st.cond && st.has_med && st.med < kTimingMed && now - last_timing_ > kTimingEvery) {
+    if (settled && cfg_.learn_timing && solver_.has_x() && st.cond && st.has_med && st.med < kTimingMed && now - last_timing_ > kTimingEvery) {
       last_timing_ = now;
       std::vector<std::string> keys;
       std::vector<V3> S, Z;
@@ -1291,23 +1339,26 @@ Transform EngineCore::TickStep(double now) {
         }
       }
     }
-    if (now - last_level_ >= kLevelStepEvery) {
+    if (settled && now - last_level_ >= kLevelStepEvery) {
       last_level_ = now;
       LevelStep(raw, now);
     }
-    if (now - last_place_ >= (place_sess_.empty() ? kPlaceEveryFirst : kPlaceEvery) && TwoFit(solver_.has_x(), st) &&
+    if (settled && now - last_place_ >= (place_sess_.empty() ? kPlaceEveryFirst : kPlaceEvery) && TwoFit(solver_.has_x(), st) &&
         st.cond) {
       last_place_ = now;
       PlaceStep(raw, now);
     }
-    if (now - last_check_ >= kLevelCheckEvery && TwoFit(solver_.has_x(), st) && st.cond) {
+    if (settled && now - last_check_ >= kLevelCheckEvery && TwoFit(solver_.has_x(), st) && st.cond) {
       last_check_ = now;
       LevelCheck(now);
     }
   }
   // Slew toward the alignment, faster while the head turns or walks (kSlew*); a correction over kJumpApply applies at once.
   Transform out;
-  if (!solver_.has_x()) return out;
+  if (!solver_.has_x() || tried_) {  // nothing yet, or nothing sure: not even the saved alignment, which the trial replaced
+    have_applied_ = false;
+    return out;
+  }
   X4 x = solver_.x();
   if (!have_applied_) { applied_ = x; have_applied_ = true; }
   else if (!paused_) {
@@ -1373,7 +1424,7 @@ EngineCore::Status EngineCore::GetStatus(double now) {
                             FInt("lamp_spots_still", stayed)});
   }
   frozen_said_ = frozen || (frozen_said_ && still_since_ >= 0);
-  s.has_x = solver_.has_x();
+  s.has_x = solver_.has_x() && !tried_;
   s.x = solver_.x();
   s.pose_delay = pose_delay_;
   s.timing_learned = timing_learned_;

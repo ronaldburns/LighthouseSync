@@ -54,13 +54,13 @@ A pass means the parts work together as they should in made-up rooms. It doesn't
 
 ```
 pip install numpy scipy
-python lhs\tests\accuracy.py <recording> --calib <camera calibration files>
-python lhs\tests\accuracy.py <recording> --calib <files> --replay old\lhsync_replay.exe --replay new\lhsync_replay.exe
+python lhs\tests\accuracy.py <recording>
+python lhs\tests\accuracy.py <recording> --replay old\lhsync_replay.exe --replay new\lhsync_replay.exe
 python lhs\tests\accuracy.py --self-test
 ```
 
-The camera calibration is on the headset. On a Steam Frame it's `/persist/xrservice.json` and
-`/persist/device_config.json`, in this order.
+A recording from 1.28 or older also needs `--calib` and the camera calibration, which is on the headset. On a Steam Frame
+it's `/persist/xrservice.json` and `/persist/device_config.json`, in this order.
 
 The last command checks the script itself, on data with a known answer. The numbers in
 [How it works](../../docs/how-it-works.md#how-well-it-works) come from this.

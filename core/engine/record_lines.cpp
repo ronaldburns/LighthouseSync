@@ -104,7 +104,7 @@ std::string StationsLine(const StationSnapshot &s) {
   std::string room = s.room.empty() ? "-" : s.room;
   for (char &c : room)
     if (c == ' ') c = '_';
-  std::string out = std::string("S ") + StationOriginName(s.origin) + (s.held ? " 1" : " 0") + (s.settled ? " 1 " : " 0 ") +
+  std::string out = std::string("S ") + StationOriginName(s.origin) + (s.held ? " 1" : " 0") + (s.settled ? " 1 " : s.steady ? " 2 " : " 0 ") +
                     std::to_string((unsigned long long)s.epoch) + " " + room + " " + std::to_string(s.stations.size());
   for (const StationPose &p : s.stations) {
     out += " " + p.serial + " " + std::to_string(p.channel) + " " + GenerationName(p.generation);
@@ -126,6 +126,7 @@ bool ParseStationsLine(const char *rest, StationSnapshot &s) {
                                      : StationOrigin::Other;
   o.held = held == "1";
   o.settled = settled == "1";
+  o.steady = settled == "2";
   o.epoch = std::strtoull(epoch.c_str(), nullptr, 10);
   if (room != "-") {
     for (char &c : room)

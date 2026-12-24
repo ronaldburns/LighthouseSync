@@ -18,8 +18,11 @@ constexpr double kRoomMoveM = 0.01;
 constexpr double kRoomTurnDeg = 0.3;
 // 3 s: time without a move before the room is settled.
 constexpr double kRoomSettleS = 3.0;
-// 130 s: a room OpenHouse does not call settled for this long counts as settled without it. OpenHouse levels a room after
-// 120 s whatever it knows, and a station it hardly sees can keep it from ever settling.
+// 3: stations with which a room that stands still is steady, whether OpenHouse calls it settled or not. It can take minutes
+// over its level, or wait for a station it hardly sees. Three stations show the engine whether they fit what the cameras see.
+constexpr int kRoomSteadyStations = 3;
+// 130 s: a room OpenHouse does not call settled for this long counts as settled without it. OpenHouse levels a room
+// after 120 s whatever it knows.
 constexpr double kRoomUnsettledMaxS = 130.0;
 // 2: stations needed for a settled room.
 constexpr int kRoomSettleStations = 2;
@@ -38,7 +41,8 @@ bool ReadRoomSeqlock(const void *mem, size_t size, openhouse_room *out, int max_
 class RoomTracker {
  public:
   // Fills out (stations, origin OpenHouse, held, settled, epoch, room) from a consistent copy taken at now.
-  // settled: the room's own settled flag (or kRoomUnsettledMaxS without it) and this tracker's rule. epoch: raised by a move or a new room epoch.
+  // settled: the room's own settled flag (or kRoomUnsettledMaxS without it) and this tracker's rule. steady: kRoomSteadyStations
+  // that keep the rule without the flag. epoch: raised by a move or a new room epoch.
   void Update(double now, const openhouse_room &room, StationSnapshot &out);
 
  private:

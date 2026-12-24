@@ -173,10 +173,7 @@ bool EngineCore::OnFrame(double pc, const CameraFrame &frame) {
   nb = (int)bl.size();
   spots_.frames++;
   spots_.seen += nb;
-  if (!settled_) {
-    spots_.unsettled += nb;
-    return true;
-  }
+  // Also while the room is still being placed: a sighting is a ray in headset space, whatever the stations do.
   if (!have_optics_) { spots_.other += nb; return true; }
   double hg = have_lag ? hs - lag : std::numeric_limits<double>::quiet_NaN();  // frame time, headset clock
   if (have_lag && grid_.period(cam) > 0) solver_.SetFramePeriod(grid_.period(cam));

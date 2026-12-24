@@ -99,6 +99,8 @@ class Solver {
   }
   void DropRefusal() { refused_until_ = -1e18; }
   StepStat Step(double now);
+  StepStat Hold();  // no step: the last one's result again
+  void Forget();    // drops the fit and keeps the sightings: the next step looks for another
   bool has_x() const { return has_x_; }
   size_t rays() const { std::lock_guard<std::mutex> g(m_); return rt_.size(); }
   void SetDimDots(bool on) { dim_dots_ = on; }  // true: dim sightings count as in a starved room

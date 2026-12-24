@@ -58,6 +58,7 @@ constexpr double kLayoutMoved = 30.0;  // s
 // A new epoch of the station source drops the sightings when a station lies kEpochMoved from its place at the last
 // epoch.
 constexpr double kEpochMoved = 0.05;  // m
+constexpr int kRoomProof = 3;  // stations that prove a steady room, or have to be on the saved map for it to be known
 
 // Held room: a station stands at its steady place, the mean of the places its source gave at the last kSteadySteps
 // settled solver steps.

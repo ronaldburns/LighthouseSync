@@ -71,9 +71,10 @@ class EngineCore {
   // room: the stations come from a held room (the lighthouse driver keeps it fixed).
   void SetStationsRaw(const std::map<std::string, std::pair<V3, M3>> &raw, bool room = false);
   void SetChannels(const std::map<std::string, int> &ch);
-  // The station source's origin name and room id (written to room.json), settled flag and epoch.
-  void SetSourceInfo(const std::string &origin, const std::string &room, bool settled, uint64_t epoch) {
+  // The station source's origin name and room id (written to room.json), settled and steady flags and epoch.
+  void SetSourceInfo(const std::string &origin, const std::string &room, bool settled, bool steady, uint64_t epoch) {
     settled_ = settled;
+    stands_ = steady;
     std::lock_guard<std::mutex> g(raw_m_);
     origin_raw_ = origin;
     room_id_raw_ = room;
@@ -109,6 +110,7 @@ class EngineCore {
     std::vector<St> st;
   };
   Status GetStatus(double now);
+  bool room_used() const { return used_; }
   // The camera spots so far and what became of them.
   using Spots = SpotCounts;
   Spots spots() { std::lock_guard<std::mutex> g(net_); return spots_; }
@@ -121,7 +123,7 @@ class EngineCore {
     solver_.Stations(keys, S, Zs);
     P.clear();
     Z.clear();
-    if (solver_.has_x()) Solver::Predict(solver_.x(), S, Zs, P, Z);
+    if (solver_.has_x() && !tried_) Solver::Predict(solver_.x(), S, Zs, P, Z);
   }
   // Digest file: "F <n> <hash>" per processed camera frame, "T <t_ns> <hash>" per tick (FNV-1a, 16 hex digits).
   void SetDigest(FILE *f) { digest_ = f; }
@@ -192,7 +194,7 @@ class EngineCore {
   bool gravity_on_ = false;  // the gravity filter's level is applied (SetGravity)
   std::string origin_raw_ = "runtime", room_id_raw_;
   uint64_t epoch_raw_ = 0, epoch_ = 0;  // the source's epoch: as set, and as Tick last saw it
-  bool have_epoch_ = false;
+  bool have_epoch_ = false, was_settled_ = false;  // was_settled_: at the last solver step
   std::map<std::string, V3> epoch_places_;  // each station's raw place when Tick saw the epoch_ first
   // Held room: each station's steady place (reference frame before the level), the mean of the places its source gave
   // at the last kSteadySteps settled solver steps.
@@ -200,7 +202,10 @@ class EngineCore {
   std::map<std::string, Steady> steady_;
   std::map<std::string, std::pair<V3, M3>> placed_;  // the stations as the solver gets them: raw_, steady places in a held room
   void SteadyStep(const std::map<std::string, std::pair<V3, M3>> &raw, bool room);
-  std::atomic<bool> settled_{true};  // false: camera spots are counted as unsettled and not used
+  std::atomic<bool> settled_{true}, stands_{false};  // as the station source says
+  std::atomic<bool> used_{false};  // the room is good enough for an alignment
+  bool proven_ = false;            // a steady room's stations fitted what the cameras see
+  std::atomic<bool> tried_{false};  // the fit is from a room that is not proven: not shown
   std::map<std::string, V3> saved_stations_;  // saved station positions in headset space (state.json)
   bool seeded_ = false, have_applied_ = false, paused_ = false, locked_ = false;
   X4 applied_{};
@@ -290,6 +295,8 @@ class EngineCore {
   double last_place_ = 0, place_saved_ = -1e18;
   void SaveState(const X4 &x, const std::map<std::string, V3> &cs, bool force = false);  // force: also when unchanged
   bool Seed(const std::map<std::string, V3> &raw, X4 &x, double &miss);
+  // The 4-DOF fit of raw to the same stations in at; miss: the farthest (m). false with fewer than two of them.
+  static bool Fit4(const std::map<std::string, V3> &raw, const std::map<std::string, V3> &at, X4 &x, double &miss);
 };
 
 }  // namespace lhsync

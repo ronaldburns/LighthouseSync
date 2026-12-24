@@ -6,6 +6,7 @@ What LighthouseSync changed, newest first. The first two numbers of a version ar
 
 - **Built on LHSync 2.0,** the successor of QuestLHSync, which has ended. The dashboard, the tracking fixes, the extra headsets and the updates are all still here.
 - **Color cameras on a Steam Frame.** LHSync's new headset part corrects the SteamOS bug that made both upper tracking cameras send the same picture. Not tried with color cameras yet.
+- **Faster start with OpenHouse.** LighthouseSync no longer waits minutes for OpenHouse to call its room settled.
 - **New settings:** hide trackers and controllers until they're lined up, and turn the alignment off.
 - **Gone:** the settings **Any headset** and **Steady base stations**, and the ones for how a Pico 4's cameras sit.
 - What 1.28 learned about your headset and your base stations comes along.

@@ -125,7 +125,9 @@ void RoomTracker::Update(double now, const openhouse_room &room, StationSnapshot
   out.epoch = epoch_;
   const bool enough = (int)out.stations.size() >= kRoomSettleStations;
   if (room.settled || !enough) unsettled_since_ = now;
-  out.settled = (room.settled || now - unsettled_since_ > kRoomUnsettledMaxS) && enough && now - last_move_ >= kRoomSettleS;
+  const bool still = enough && now - last_move_ >= kRoomSettleS;
+  out.settled = still && (room.settled || now - unsettled_since_ > kRoomUnsettledMaxS);
+  out.steady = still && !out.settled && (int)out.stations.size() >= kRoomSteadyStations;
 }
 
 std::unique_ptr<StationSource> MakeOpenHouseRoomSource(const std::string &mapping_name) {

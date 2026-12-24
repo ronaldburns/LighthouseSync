@@ -266,7 +266,7 @@ TEST_CASE("recorder: memory, file and dump") {
   CHECK(!err.empty());
 }
 
-TEST_CASE("engine rule: unsettled stations, spots counted and not used") {
+TEST_CASE("engine rule: unsettled stations, no alignment yet, and the spots are kept for it") {
   Sink sink;
   Engine e(Engine::Config(), sink);
   REQUIRE(e.SetRig(QuestPayload(), nullptr));
@@ -278,8 +278,8 @@ TEST_CASE("engine rule: unsettled stations, spots counted and not used") {
   e.OnCameraFrame(10, f);
   std::string summary = e.SpotSummary();
   CHECK(summary.find(" spots=2 ") != std::string::npos);
-  CHECK(summary.find(" unsettled=2") != std::string::npos);
-  CHECK(summary.find(" used=0 ") != std::string::npos);
+  CHECK(summary.find(" unsettled=0") != std::string::npos);
+  e.Tick(10);
   CHECK(e.GetStatus(10).state == EngineState::Settling);
 }
 
@@ -309,7 +309,7 @@ TEST_CASE("engine rule: an epoch change drops older sightings when a station lie
   e.SetStations(s);
   e.Tick(7);
   CHECK(Has(sink, "station.epoch epoch=9 moved_mm=60.0 sightings_dropped=true"));
-  // Another set of stations: dropped, no distance.
+  // One more station: what was seen of the others stays right.
   StationPose c = s.stations[1];
   c.serial = "LHB-00000003";
   c.p = {0, 2.4, 3};
@@ -317,7 +317,7 @@ TEST_CASE("engine rule: an epoch change drops older sightings when a station lie
   s.epoch = 10;
   e.SetStations(s);
   e.Tick(8.5);
-  CHECK(Has(sink, "station.epoch epoch=10 sightings_dropped=true"));
+  CHECK(Has(sink, "station.epoch epoch=10 moved_mm=0.0 sightings_dropped=false"));
 }
 
 TEST_CASE("engine rule: a station of a held room stands at the mean of its source's places") {

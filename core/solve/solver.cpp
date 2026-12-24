@@ -235,6 +235,21 @@ void Solver::Regain(double now, int cur, int sa) {
 
 // About 1 Hz. The solver's clock is the time of the newest sighting; without new sightings nothing ages out or is
 // refitted.
+void Solver::Forget() {
+  has_x_ = has_anchor_ = has_acq_x_ = has_unc_ = false;
+  x_ = anchor_ = acq_x_ = X4{};
+  last_acq_ = seen_ = -1e18;
+  has_stat_ = false;
+  held_h_.clear();
+}
+
+StepStat Solver::Hold() {
+  StepStat st = has_stat_ ? stat_ : StepStat();
+  st.jump = false; st.has_acq = false; st.cond = false;
+  stat_ = st; has_stat_ = true;
+  return st;
+}
+
 StepStat Solver::Step(double /*now*/) {
   std::vector<std::string> keys;
   std::vector<V3> S, Z;
@@ -244,12 +259,7 @@ StepStat Solver::Step(double /*now*/) {
     std::lock_guard<std::mutex> g(m_);
     newest = rt_.empty() ? -kInf : rt_.back();
   }
-  if (!(newest > seen_)) {
-    StepStat st = has_stat_ ? stat_ : StepStat();
-    st.jump = false; st.has_acq = false; st.cond = false;
-    stat_ = st; has_stat_ = true;
-    return st;
-  }
+  if (!(newest > seen_)) return Hold();
   double prev = seen_, now = seen_ = newest;
   starved_ = Starved(GetRays(std::max(now - ACQ_WIN, since_)));
   StepStat st;

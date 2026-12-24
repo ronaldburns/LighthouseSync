@@ -5,6 +5,7 @@
 #include <memory>
 
 #include "core/engine/engine.h"
+#include "core/engine/headset_state.h"
 #include "core/util/device_id.h"
 #include "hosts/steamvr/local_sources.h"
 #include "service/headset_link.h"
@@ -33,6 +34,7 @@ struct Setup {
   double tilt = 0;        // deg, the lighthouse space against the headset's
   int count = 3, v1 = 0;  // base stations, and how many of them are 1.0 ones
   double length = 150;    // s
+  bool moved = false;     // the headset's space isn't where it was in the session before: the saved alignment is wrong
 };
 
 const Setup kSetups[] = {
@@ -40,12 +42,14 @@ const Setup kSetups[] = {
     {"openhouse", kSettles},
     {"openhouse-new-room", kLevels, 4, 3, 0, 230},
     {"openhouse-never-sure", kNeverSure, 0, 3, 0, 260},
+    {"openhouse-space-moved", kNeverSure, 0, 3, 0, 150, true},
     {"mixed-one-1.0", kSettles, 0, 3, 1, 240},
     {"mixed-two-1.0", kSettles, 0, 3, 2, 240},
     {"mixed-seven", kSettles, 0, 7, 3, 140},
 };
 
 constexpr double kStart = 1000;
+const V3 kPlaces[7] = {{-2.1, 2.3, -1.9}, {2.2, 2.2, 1.6}, {1.9, 2.4, -2.0}, {-2.0, 2.2, 1.8}, {0.2, 2.5, -2.3}, {-2.5, 2.0, 0.1}, {2.6, 2.3, -0.2}};
 
 // a view of another part's shared memory
 template <class T>
@@ -69,8 +73,10 @@ class FakeOpenhouse {
   }
   void SetRoom(const char *id) { strcpy_s(room_->room, id); }
 
-  // when it starts to count on the room (s)
-  double due() const { return kind_ == kNeverSure ? 136 : kind_ == kLevels ? 71 : 9; }
+  // when it says that the room has settled (s), and by when there has to be an alignment. A new room is tilted until then, by
+  // more than the cameras can overlook
+  double settles() const { return kind_ == kNeverSure ? 1e9 : kind_ == kLevels ? 71 : 9; }
+  double due() const { return kind_ == kLevels ? 80 : 60; }
 
   // the first base station is placed at once, the second after 6 s, and the third isn't sure of its place for 12 s
   void Publish(const room::Raw &raw, double now) {
@@ -78,7 +84,7 @@ class FakeOpenhouse {
     room_->seq++;
     room_->beat = now;
     room_->epoch = 1;
-    room_->settled = kind_ != kNeverSure && s > due();
+    room_->settled = s > settles();
     room_->count = 0;
     for (const auto &station : raw) {
       const int i = room_->count++;
@@ -109,16 +115,15 @@ struct Truth { int kind, station, x10, y10; };
 class DriverTest : EventSink {
  public:
   explicit DriverTest(const Setup &setup)
-      : setup_(setup), random_(1), walk_(random_, {0, 1.6, 0}, {.9, .12, .8}), engine_(Config(), *this) {
+      : setup_(setup), random_(1), walk_(random_, {0, 1.6, 0}, {.9, .12, .8}), engine_(Config(setup), *this) {
     vr::InitServerDriverContext(&steamvr_);
     dashboard_ = MakeLocalSources().extension;
     dashboard_->OnStart(engine_, test::Dir());
     room_ = MakeOpenHouseRoomSource(test::RoomName());
     if (setup.openhouse) openhouse_ = std::make_unique<FakeOpenhouse>(setup.openhouse);
-    const V3 places[7] = {{-2.1, 2.3, -1.9}, {2.2, 2.2, 1.6}, {1.9, 2.4, -2.0}, {-2.0, 2.2, 1.8}, {0.2, 2.5, -2.3}, {-2.5, 2.0, 0.1}, {2.6, 2.3, -0.2}};
     const int channels[7] = {1, 5, 9, 13, 2, 3, 4};
     for (int i = 0; i < setup.count; i++) {
-      Station s{"LHB-AAAA000" + std::to_string(i + 1), places[i], i < setup.count - setup.v1 ? channels[i] : 0};
+      Station s{Serial(i), kPlaces[i], i < setup.count - setup.v1 ? channels[i] : 0};
       s.Start(random_);
       stations_.push_back(s);
     }
@@ -160,7 +165,13 @@ class DriverTest : EventSink {
 
  private:
   void OnEvent(const Event &e) override { test::Note("%6.1f  %s", e.t - kStart, FormatEvent(e).c_str()); }
-  static Engine::Config Config() {
+  static std::string Serial(int i) { return "LHB-AAAA000" + std::to_string(i + 1); }
+  static Engine::Config Config(const Setup &setup) {
+    if (setup.moved) {  // by 10 degrees and 80 cm
+      HeadsetState last;
+      for (int i = 0; i < setup.count; i++) last.stations[DeviceId(Serial(i))] = Ry(10 / kDeg) * kPlaces[i] + V3{0.7, 0.4, 0};
+      SaveHeadsetState(test::Dir() + "\\state.json", last, false);
+    }
     Engine::Config c;
     c.data_dir = test::Dir();
     c.per_headset_state = false;
@@ -220,11 +231,18 @@ class DriverTest : EventSink {
   void Tick(double now) {
     UpdateStations(now);
     const double s = now - kStart;
-    if (settled_after_ < 0 && state_->settled) settled_after_ = s;
-    if (openhouse_ && s < openhouse_->due() - 0.1) used_too_early_ = engine_.Spots().used;
     if (used_at_first_ < 0 && s > 4) used_at_first_ = Used();
     engine_.OnClockSample(now - 0.002, now, now - 0.001 - room::kHeadsetClock);
-    engine_.Tick(now);
+    if (const Transform x = engine_.Tick(now); x.active) {  // what the trackers get: right from the first moment
+      const M3 R = ToM3(x.q);
+      double off = 0;
+      for (const auto &s : used_.stations)
+        for (const Station &real : stations_)
+          if (DeviceId(real.serial) == s.serial) off = std::max(off, norm(R * s.p + x.t - real.p));
+      shown_++;
+      if (off > 0.2) wrong_until_ = s;
+      else shown_off_ = std::max(shown_off_, off);
+    }
     Dashboard(now);
     if (aligned_at_ < 0 && dots_->head.aligned) aligned_at_ = now;
   }
@@ -290,8 +308,10 @@ class DriverTest : EventSink {
     if (!openhouse_) return;
     Check(!strcmp(state_->room, "room-1"), "...and which room");
     Check(used_at_first_ == 1, "after 4 s, only the base station with a sure place is used");
-    Check(settled_after_ > openhouse_->due() - 0.1 && settled_after_ < openhouse_->due() + 1, "the room counts as settled after %.1f s", settled_after_);
-    Check(!used_too_early_ && state_->spot_unsettled > 0, "nothing the cameras saw before that is used");
+    Check(aligned_at_ > 0 && aligned_at_ - kStart < openhouse_->due(), "aligned after %.0f s, whatever OpenHouse says about the room", aligned_at_ - kStart);
+    // a wrong saved alignment is where it starts, until the cameras have seen enough to tell
+    Check(wrong_until_ < (setup_.moved ? 25 : 0.1), "the trackers are shown in a wrong place until %.0f s", wrong_until_);
+    Check(shown_ > 1000, "...and in the right one after that (a base station is %.1f cm off at most)", shown_off_ * 100);
   }
 
   void CheckSpots() {
@@ -351,11 +371,11 @@ class DriverTest : EventSink {
   const LhsDots *dots_ = nullptr;
   const LhsRoom *state_ = nullptr;
   bool bumped_ = false;
-  double aligned_at_ = -1, settled_after_ = -1, ring_off_ = 0;
+  double aligned_at_ = -1, shown_off_ = 0, wrong_until_ = 0, ring_off_ = 0;
   int used_at_first_ = -1;
   unsigned number_ = 0;
   int64_t read_ = 0;
-  long used_too_early_ = 0, lower_ = 0, stray_ = 0, wrong_station_ = 0, rings_ = 0, rings_missing_ = 0;
+  long shown_ = 0, lower_ = 0, stray_ = 0, wrong_station_ = 0, rings_ = 0, rings_missing_ = 0;
   long right_[4] = {}, total_[4] = {};
 };
 

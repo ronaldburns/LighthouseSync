@@ -4,12 +4,13 @@ Fix a tracker to the headset so that it can't move on it at all, and walk around
 Diagnostics page) is on. The tracker then tells where the headset really was, without the cameras. What comes out is how
 far off the alignment is at the headset. Whether the room is level doesn't show well there, so this doesn't tell.
 
-  python lhs/tests/accuracy.py <recording> --calib <camera calibration>
-  python lhs/tests/accuracy.py <recording> --calib <file> --replay <old> --replay <new>
+  python lhs/tests/accuracy.py <recording>
+  python lhs/tests/accuracy.py <recording> --replay <old> --replay <new>
   python lhs/tests/accuracy.py --self-test      checks this script on made-up data with a known answer
 
-The recordings are in %LOCALAPPDATA%\\LHSync\\recordings. The camera calibration is on the headset, and the PC keeps no
-copy: on a Steam Frame it's /persist/xrservice.json and /persist/device_config.json, so give both files, in this order.
+The recordings are in %LOCALAPPDATA%\\LHSync\\recordings. Ones from 1.28 and older, in %LOCALAPPDATA%\\QuestLHSync, need
+--calib <camera calibration> too. That's on the headset: on a Steam Frame it's /persist/xrservice.json and
+/persist/device_config.json, so give both files, in this order.
 lhs/tests/run.py builds lhsync_replay.exe. To compare two versions of the alignment, build each and give both. Needs numpy
 and scipy, which the tests themselves don't.
 Recordings have your devices' serial numbers and your room in them: don't publish them.
@@ -58,8 +59,12 @@ def load(recording):
         for line in f:
             time, _, rest = line.partition(" ")
             kind, values = rest[:2], rest[2:].split()
-            if kind == "P " and len(values) == 13 and values[0] == "0":
+            if kind == "P " and len(values) == 13 and values[0] == "0":  # up to 1.28: a matrix
                 poses.append([int(time) / 1e9, *map(float, values[1:])])
+            elif kind == "P " and len(values) == 7:  # a quaternion (w x y z) and a place
+                w, x, y, z, *place = map(float, values)
+                turn = Rotation.from_quat([x, y, z, w]).as_matrix()
+                poses.append([int(time) / 1e9, *np.c_[turn, place].ravel()])
             elif kind == "B " and len(values) >= 4:
                 devices[int(values[0])].append([int(time) / 1e9, *map(float, values[1:4])])
     if len(poses) < 100:
@@ -112,6 +117,8 @@ def measure(truth, transforms):
 
 def calibration(files):
     """As the headset sends it: a Steam Frame's two files are parts of one"""
+    if not files:
+        return ""  # recordings since 2.0.1 have it in them
     if len(files) == 1:
         return Path(files[0]).read_text(encoding="utf-8")
     parts = [json.loads(Path(f).read_text(encoding="utf-8")) for f in files]
@@ -126,8 +133,8 @@ def replay(exe, recording, calib_text, runs=1):
         calib.write_text(calib_text, encoding="utf-8")
         out = Path(folder) / "transforms.txt"
         for _ in range(runs):
-            r = subprocess.run([str(exe), str(recording), "--legacy-calib", str(calib), "--dir", folder, "--learn-timing",
-                                "--xf", str(out)], capture_output=True, text=True, errors="replace",
+            r = subprocess.run([str(exe), str(recording), *(["--legacy-calib", str(calib)] if calib_text else []), "--dir",
+                                folder, "--learn-timing", "--xf", str(out)], capture_output=True, text=True, errors="replace",
                                creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0))
             if r.returncode:
                 sys.exit(f"{exe} failed: {r.stderr.strip()}")
@@ -187,16 +194,16 @@ def self_test():
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("recording", nargs="?")
-    parser.add_argument("--calib", nargs="+", help="the headset's camera calibration: one file, or a Steam Frame's two")
+    parser.add_argument("--calib", nargs="+", help="the headset's camera calibration: one file, or a Steam Frame's two. Only for recordings from 1.28 and older")
     parser.add_argument("--replay", action="append", help="an lhsync_replay.exe; more than one to compare them")
     parser.add_argument("--again", action="store_true", help="start from the alignment and timing a first run saved")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
     if args.self_test:
         return self_test()
-    if not args.recording or not args.calib:
-        parser.error("a recording and --calib are needed")
-    if len(args.calib) > 2:
+    if not args.recording:
+        parser.error("a recording is needed")
+    if args.calib and len(args.calib) > 2:
         parser.error("--calib takes one file or two")
     replays = [Path(p).resolve() for p in args.replay or [REPLAY]]
     for exe in replays:
