@@ -1,0 +1,273 @@
+// The alignment (LHSync's core) in simulated rooms full of things that look like base stations but aren't. What
+// counts most is that it's never wrong: a tracker that isn't placed yet is a wait, one in the wrong place isn't.
+#include <algorithm>
+#include <memory>
+
+#include "support/room.h"
+#include "support/test.h"
+
+using room::Pose;
+using room::Station;
+using test::Check;
+
+namespace {
+
+enum Layout {
+  kUneven,  // four, two of them near the floor
+  kLow,     // the same, but none higher than 88 cm
+  kCorner,  // three in the corners of a square: turned by 90 degrees, two of them fit again
+  kSquare,  // four in the corners of a square: turned by 90 degrees, it's the same room
+  kThree,   // three, around someone who stays near the middle
+};
+
+struct Setup {
+  const char *name;
+  int seeds;                // so many rooms, each with another walk
+  Layout layout = kUneven;
+  double tilt = 0;          // deg, SteamVR's lighthouse space against the headset's
+  double frame = 1 / 30.;   // s between pictures
+  double exposure = 0.001;  // s
+  bool clutter = true;      // lamps, reflections and controllers
+  bool bright = false;      // most flashes at full brightness, not a few
+  bool tracker = false;     // one's worn, on a foot. Only this tells a square room's four ways round apart
+  int channel[4] = {9, 13, 6, 7};
+  room::Headset headset = room::kSteamFrame;
+  double chance = 0;        // of a flash in any picture; 0: as the base stations' rotors turn
+};
+
+constexpr double kStart = 1000;
+
+// A headset and its driver in one of these rooms
+class Simulation {
+ public:
+  Simulation(const Setup &setup, unsigned seed)
+      : setup_(setup), random_(seed), sync_(Config(), [this](const std::string &s) { test::Note("%6.1f s  %s", now_ - kStart, s.c_str()); }) {
+    std::string error;
+    ready_ = Check(sync_.SetCalibration(room::Calibration(setup.headset), &error), "the calibration loads %s", error.c_str());
+    optics_.Load(room::Calibration(setup.headset), &error);
+    if (setup.headset != room::kSteamFrame) shutter_ = room::ShutterOf(setup.headset);
+    else shutter_.period = setup.frame, shutter_.exposure = setup.exposure;
+    const V3 uneven[] = {{0, 2.2, 0}, {1.71, .88, -2.25}, {-.91, 2.07, -4.14}, {.5, .42, -4.11}},
+             low[] = {{0, .7, 0}, {1.71, .88, -2.25}, {-.91, .5, -4.14}, {.5, .42, -4.11}},
+             square[] = {{-2.1, 2.3, -4.1}, {2.1, 2.2, -.1}, {2.0, 2.4, -4.2}, {-2.0, 2.3, 0}},
+             three[] = {{-2.1, 2.3, -1.9}, {2.2, 2.2, 1.6}, {1.9, 2.4, -2.0}};
+    const bool middle = setup.layout == kThree;
+    const V3 *places = middle ? three : setup.layout == kUneven ? uneven : setup.layout == kLow ? low : square;
+    for (int i = 0; i < (setup.layout == kCorner || middle ? 3 : 4); i++) {
+      stations_.push_back({"LHB-AAAA000" + std::to_string(i + 1), places[i], setup.channel[i], {0, 1.1, middle ? 0 : -2.1}});
+      stations_[i].Start(random_);
+    }
+    walk_ = middle ? std::make_unique<room::Walk>(random_, V3{0, 1.6, 0}, V3{.9, .12, .8})
+                   : std::make_unique<room::Walk>(random_, V3{0, 1.62, -2.1}, V3{1.3, .12, 1.9});
+    raw_ = InSpace(stations_, room::Space());
+    for (auto &s : raw_) s.second = {Tilt() * s.second.first, Tilt() * s.second.second};
+    sync_.SetChannels(Channels(stations_));
+  }
+  bool ready() const { return ready_; }
+
+  // each(seconds since the start, the transform for the trackers) is called 20 times a second
+  template <class F>
+  void Run(double seconds, F each) {
+    for (const double end = now_ + seconds; now_ < end; now_ += 0.001) {
+      if (now_ >= next_pose_) {
+        next_pose_ += 1 / 90.;
+        const Pose head = Seen(Wander(walk_->At(now_)));
+        sync_.OnHmdPose(now_, ToQuat(head.R), head.p);
+        if (setup_.tracker) {
+          const Pose real = walk_->At(now_);
+          sync_.OnBodyPose(3, now_, ToLighthouse(real.p + real.R * V3{0.05, -1.45, 0.1}));
+        }
+      }
+      if (now_ >= next_tick_) {
+        next_tick_ += 0.05;
+        sync_.SetStationsRaw(raw_);
+        sync_.OnPing(now_ - 0.002, now_, now_ - 0.001 - room::kHeadsetClock);
+        each(now_ - kStart, sync_.Tick(now_));
+      }
+      if (now_ >= next_frame_) {
+        const double t = next_frame_;
+        next_frame_ += shutter_.period / (shutter_.others + 1);
+        const bool looked_at = number_ % (shutter_.others + 1) == 0;
+        const Pose head = walk_->At(t - kExpoDefault);
+        for (int cam = shutter_.all_cameras ? 0 : 2; cam < 4; cam++) {
+          const double found = shutter_.lag ? t + random_(0, shutter_.lag) : t;
+          room::Picture picture(optics_, cam, head, random_);
+          if (looked_at) Fill(picture, head, t);
+          sync_.OnLine(now_ + shutter_.lag, looked_at ? picture.Line(number_, found).c_str() : picture.Skipped(number_, found).c_str());
+        }
+        number_++;
+      }
+    }
+  }
+
+  // SteamVR's idea of where the base stations are is off by up to `most` m
+  void MisplaceStations(double most) {
+    for (auto &s : raw_) s.second.first += V3{random_(-most, most), random_(-most, most), random_(-most, most)};
+  }
+  // the headset's own tracking wanders around by up to so much, as real ones do
+  void WanderHeadset(double degrees, double meters) { wander_deg_ = degrees, wander_m_ = meters; }
+  // the headset finds itself somewhere else all at once, turned by 6 degrees
+  void JumpHeadset() { jump_ = {Ry(6 / kDeg) * jump_.R, Ry(6 / kDeg) * jump_.p + V3{.1, .03, -.05}}; }
+
+  // the furthest the alignment puts a base station from where it is (m); -1 without an alignment
+  double Off() {
+    const Transform &x = sync_.last();
+    if (!x.active) return -1;
+    double off = 0;
+    for (const Station &s : stations_) off = std::max(off, norm(ToM3(x.q) * raw_[s.serial].first + x.t - Seen({s.R, s.p}).p));
+    return off;
+  }
+  // how far off level a transform leaves the trackers (deg)
+  double OffLevel(const Transform &x) const { return TiltDeg(ToM3(x.q) * Tilt() * room::Space().R * T(jump_.R)); }
+
+  std::string Spots() { return sync_.Spots(); }
+
+ private:
+  static SyncConfig Config() {
+    SyncConfig c;
+    c.dir = test::Dir();
+    return c;
+  }
+  M3 Tilt() const { return room::Rx(setup_.tilt / kDeg); }
+  V3 ToLighthouse(V3 p) const { return Tilt() * room::Space()(p); }
+  Pose Seen(const Pose &p) const { return {jump_.R * p.R, jump_.R * p.p + jump_.p}; }  // by the headset's own tracking
+
+  Pose Wander(const Pose &p) const {
+    if (!wander_deg_) return p;
+    const auto wave = [&](double period, double phase) { return std::sin(2 * kPi * now_ / period + phase); };
+    return {::Tilt(wander_deg_ / kDeg * wave(7.3, 1), wander_deg_ / kDeg * wave(9.1, 2)) * p.R,
+            p.p + V3{wave(8.3, 3), wave(6.7, 4), wave(11.9, 5)} * wander_m_};
+  }
+
+  void Fill(room::Picture &picture, const Pose &head, double t) {
+    const V3 eye = picture.eye();
+    for (const Station &s : stations_) {
+      if (setup_.chance ? random_.Chance(setup_.chance) : s.Lit(eye, t, shutter_.exposure) && random_.Chance(.9))
+        picture.Add(s.p, 5, random_.Chance(setup_.bright ? .85 : .05) ? 255 : (int)random_(60, 220));
+      // the laser off a glossy floor
+      if (setup_.clutter && s.Lit({eye.x, -eye.y, eye.z}, t, shutter_.exposure) && random_.Chance(.4))
+        picture.Add({s.p.x, -s.p.y, s.p.z}, 4, 255);
+    }
+    if (!setup_.clutter) return;
+    static const V3 lamps[] = {{-.8, 2.45, -1.2}, {.9, 2.45, -3.0}, {-1.6, 1.7, -3.2}, {1.3, .8, -.6}, {-1.5, .75, -.4}, {.1, 2.0, .3}};
+    for (V3 lamp : lamps) {
+      if (random_.Chance(.93)) picture.Add(lamp, 8, 255);
+      if (lamp.y > 1.5 && random_.Chance(.7)) picture.Add({lamp.x, -lamp.y, lamp.z}, 6, 255);  // its glint on the floor
+    }
+    for (int hand = 0; hand < 2; hand++) {  // the rings of lights on the controllers
+      const double swing = 1.7 * t + 2 * hand;
+      const V3 middle = head.p + head.R * V3{hand ? .22 : -.22, -.38 + .12 * std::sin(swing), -.42 + .1 * std::cos(1.3 * swing)};
+      for (int i = 0; i < 8; i++)
+        picture.Add(middle + head.R * V3{.05 * std::cos(i * kPi / 4), .05 * std::sin(i * kPi / 4), .02 * (i % 2)}, 5, 255);
+    }
+    if (random_.Chance(.3)) picture.Add(eye + picture.Look(room::Unit({random_(-1, 1), random_(-1, 1), 1})), 4, 255);
+  }
+
+  const Setup setup_;
+  room::Shutter shutter_{0, 0, 0, 0, true};
+  room::Random random_;
+  Sync sync_;
+  Optics optics_;
+  std::vector<Station> stations_;
+  std::unique_ptr<room::Walk> walk_;
+  room::Raw raw_;
+  Pose jump_;
+  double wander_deg_ = 0, wander_m_ = 0;
+  bool ready_ = false;
+  double now_ = kStart, next_pose_ = kStart, next_tick_ = kStart, next_frame_ = kStart + 1;
+  unsigned number_ = 0;
+};
+
+const Setup kSetups[] = {
+    {"lamps", 6},
+    {"close-channels", 6, kUneven, 0, 0.030, 0.001, true, false, false, {1, 2, 3, 4}},
+    {"low-stations", 4, kLow},
+    {"long-exposure", 3, kUneven, 0, 1 / 30., 0.0022},
+    {"bright", 3, kUneven, 0, 0.030, 0.001, true, true},
+    {"no-lamps", 2, kUneven, 0, 1 / 30., 0.001, false},
+    {"corner", 6, kCorner, 0, 1 / 30., 0.001, true, false, true},
+    {"square", 6, kSquare, 0, 1 / 30., 0.001, true, false, true},
+    {"tilted", 6, kUneven, 1, 1 / 30., 0.001, true, false, true},
+    {"tilted-corner", 6, kCorner, 1, 1 / 30., 0.001, true, false, true},
+    {"tilted-too-far", 3, kUneven, 2.5, 1 / 30., 0.001, true, false, true},
+    // the other headsets. They only look at the brightest spots, and can't tell a lamp by how often it's lit
+    {"quest-pro", 3, kUneven, 0, 0, 0, false, true, true, {9, 13, 6, 7}, room::kQuestPro},
+    {"quest-2", 3, kUneven, 0, 0, 0, false, true, true, {9, 13, 6, 7}, room::kQuest2},
+    {"pico-4", 3, kUneven, 0, 0, 0, false, true, true, {9, 13, 6, 7}, room::kPico4},
+    {"pico-4-ultra", 3, kUneven, 0, 0, 0, false, true, true, {9, 13, 6, 7}, room::kPico4Ultra},
+    {"galaxy-xr", 3, kUneven, 0, 0, 0, false, true, true, {9, 13, 6, 7}, room::kGalaxyXR},
+    {"lamps-quest-pro", 3, kUneven, 0, 0, 0, true, true, true, {9, 13, 6, 7}, room::kQuestPro},
+    {"lamps-pico-4", 3, kUneven, 0, 0, 0, true, true, true, {9, 13, 6, 7}, room::kPico4},
+};
+// Walks that came out wrong up to 2.0.0 and 1.28.6, among hundreds that didn't: many wrong places had as much support as
+// the right one, and which were looked at more closely was left to chance...
+const Setup kTied{"tied", 0, kThree, 0, 1 / 30., 0.001, false, true, false, {1, 5, 9, 0}};
+const int kTiedSeeds[] = {17, 875};
+// ...or nearly every flash was one base station's, and two others could share them
+const Setup kShared{"shared", 0, kThree, 0, 1 / 30., 0.001, false, true, false, {1, 5, 9, 0}, room::kSteamFrame, .3};
+const int kSharedSeeds[] = {17, 76, 346};
+// From 1.5 to 2 degrees off level, the first alignment can be a wrong one. That's not far from real rooms: on two recorded
+// walks the cameras read up to 2.1 (and both aligned right)
+constexpr double kTooFar = 2;
+
+void NeverWrong(const Setup &setup, unsigned seed) {
+  Simulation room(setup, seed);
+  if (!room.ready()) return;
+  const double wrong = setup.tilt ? 0.4 : 0.05;  // m. Until the room's levelled, a tilt bends everything by a bit
+  double first = -1, worst = 0, last = 0;
+  int bad = 0, lost = 0;
+  room.Run(150, [&](double t, const Transform &) {
+    last = room.Off();
+    if (last < 0) lost += first >= 0;
+    else if (first < 0) first = t;
+    bad += last > wrong;
+    worst = std::max(worst, last);
+  });
+  test::Note("%s", room.Spots().c_str());
+  if (setup.tilt >= kTooFar) {
+    test::KnownLimit(!bad && last >= 0 && last < 0.05, "tilted by %.1f degrees: wrong for %.0f s", setup.tilt, bad * 0.05);
+    test::Note(first < 0 ? "never aligned" : "aligned after %.1f s", first);
+    return;
+  }
+  if (setup.headset != room::kSteamFrame && setup.clutter)  // the lamps can win for a while
+    test::KnownLimit(!bad, "with lamps and no way to tell them by how often they're lit: wrong for %.0f s", bad * 0.05);
+  else Check(!bad, "never wrong: a base station was %.1f cm off at most (%.1f s over %.0f cm)", worst * 100, bad * 0.05, wrong * 100);
+  // with lamps it can't leave out, it takes its time over which way round the room is
+  Check(first >= 0 && first < (setup.headset != room::kSteamFrame && setup.clutter ? 100 : 60), "aligned after %.1f s", first);
+  Check(!lost, "stays aligned");
+  Check(last >= 0 && last < 0.05, "%.1f cm off in the end", last * 100);
+}
+
+// Which way is level comes from what the cameras saw over the last minutes. After the headset's tracking jumps that
+// starts over, and the first seconds alone can say something quite different (fixed in 1.28.4)
+void StaysLevel(unsigned seed) {
+  static const Setup setup{"", 0, kUneven, 0.5, 1 / 30., 0.001, true, false, true};
+  Simulation room(setup, seed);
+  if (!room.ready()) return;
+  room.MisplaceStations(0.03);
+  room.WanderHeadset(0.6, 0.02);
+  room.Run(100, [](double, const Transform &) {});
+  double worst = 0, least = 90;
+  for (int i = 0; i < 8; i++) {
+    room.JumpHeadset();
+    room.Run(17, [&](double, const Transform &x) {
+      if (!x.active) return;
+      worst = std::max(worst, room.OffLevel(x));
+      least = std::min(least, room.OffLevel(x));
+    });
+  }
+  Check(worst - least < 0.2, "through 8 jumps, the room tips by %.2f degrees (%.2f off level at most)", worst - least, worst);
+}
+
+}  // namespace
+
+std::vector<test::Case> test::AlignmentTests() {
+  std::vector<Case> cases;
+  for (const Setup &setup : kSetups)
+    for (int seed = 1; seed <= setup.seeds; seed++)
+      cases.push_back({std::string("alignment/") + setup.name + "-" + std::to_string(seed), [&setup, seed] { NeverWrong(setup, seed); }});
+  for (int seed : kTiedSeeds) cases.push_back({"alignment/tied-" + std::to_string(seed), [seed] { NeverWrong(kTied, seed); }});
+  for (int seed : kSharedSeeds) cases.push_back({"alignment/shared-" + std::to_string(seed), [seed] { NeverWrong(kShared, seed); }});
+  for (int seed = 1; seed <= 6; seed++) cases.push_back({"level/after-jumps-" + std::to_string(seed), [seed] { StaysLevel(seed); }});
+  return cases;
+}

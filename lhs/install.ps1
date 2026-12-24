@@ -171,12 +171,13 @@ function Install {
     Reg adddriver $Driver
     if ($needs -and $settings) { SetMultipleDrivers $settings }
     elseif ($needs) { Say "Couldn't find SteamVR's config folder: set activateMultipleDrivers to true under steamvr in steamvr.vrsettings" Yellow }
-    # SteamVR loads one copy of a driver: this one from now on
+    # Two of them would both move the trackers: this one from now on. LHSync's own driver is LighthouseSync's as well
     foreach ($other in VrPaths "external_drivers") {
-      if ((Test-Path (Join-Path $other "bin\win64\driver_questlhsync.dll")) -and
+      $theirs = "bin\win64\driver_questlhsync.dll", "bin\win64\driver_lhsync.dll" | Where-Object { Test-Path (Join-Path $other $_) }
+      if ($theirs -and
           ((Resolve-Path $other).Path.TrimEnd("\") -ne (Resolve-Path $Driver).Path.TrimEnd("\"))) {
         Reg removedriver $other
-        Say "Unregistered the other copy in $other (its files are left as they are)"
+        Say "Unregistered the QuestLHSync or LHSync in $other (its files are left as they are)"
       }
     }
     [IO.File]::WriteAllText($State, "{`"version`":`"$($rel.tag_name)`"}")

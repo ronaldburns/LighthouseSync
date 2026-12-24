@@ -3,6 +3,6 @@ contact_links:
   - name: Troubleshooting
     url: https://github.com/ronaldburns/LighthouseSync/blob/master/docs/troubleshooting.md
     about: What each status means, and what to do about it
-  - name: QuestLHSync
-    url: https://github.com/CreoleVR/QuestLHSync/issues
-    about: Only for problems you also have with QuestLHSync itself, without LighthouseSync
+  - name: LHSync
+    url: https://github.com/LHSync/LHSync/issues
+    about: Only for problems you also have with LHSync itself, without LighthouseSync

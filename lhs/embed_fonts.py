@@ -1,4 +1,4 @@
-"""Writes src/dashboard/fonts_data.h from third_party/fonts/*.ttf (the dashboard's fonts, built into the exe).
+"""Writes lhs/dashboard/fonts_data.h from third_party/fonts/*.ttf (the dashboard's fonts, built into the exe).
 
 The TTFs are IBM Plex Sans and Mono (SIL OFL 1.1, third_party/fonts/OFL.txt), renamed "LHS Sans" and "LHS Mono" because
 the license keeps the name "Plex" for IBM's own files, and cut down to Latin with fontTools:
@@ -21,7 +21,7 @@ for name in FONTS:
         out.append("  " + ",".join(str(b) for b in data[i:i + 24]) + ",")
     out.append("};")
     out.append("")
-path = os.path.join(ROOT, "src", "dashboard", "fonts_data.h")
+path = os.path.join(ROOT, "lhs", "dashboard", "fonts_data.h")
 with open(path, "w", newline="\n") as f:
     f.write("\n".join(out))
 print("wrote", path)

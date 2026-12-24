@@ -1,9 +1,10 @@
 build/
 out/
-driver/questlhsync/bin/
-magisk/build/
-magisk/frida/
-frame/build/
+.vs/
 __pycache__/
-src/common/lhs_build.h
-pico/build/
+*.pyc
+CMakeUserPresets.json
+
+# LighthouseSync
+lhs/common/lhs_build.h
+magisk/frida/

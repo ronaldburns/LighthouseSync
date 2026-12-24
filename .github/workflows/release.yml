@@ -7,6 +7,7 @@ on:
       - '**.md'
       - 'docs/**'
       - 'tests/**'
+      - 'lhs/tests/**'
       - 'LICENSE'
   workflow_dispatch:
 
@@ -32,13 +33,13 @@ jobs:
           fetch-depth: 0 # For the tags
           persist-credentials: false
 
-      # v<upstream's release>.<n>: 1.26.1, 1.26.2 and so on, then 1.27.1 after merging upstream's 1.27. Plain numbers
-      # only: installed copies compare them numerically, and a suffix like -beta would sort before the release
+      # v<LHSync's major.minor>.<n>: 2.0.1, 2.0.2 and so on, then 2.1.1 after merging LHSync's 2.1. Plain numbers only:
+      # installed copies compare them numerically, and a suffix like -beta would sort before the release
       - name: Pick the version
         id: version
         run: |
-          base=$(sed -n 's/^#define QLHS_RELEASE "\([^"]*\)".*/\1/p' src/common/qlhs_status.h)
-          [ -n "$base" ] || { echo "no QLHS_RELEASE in src/common/qlhs_status.h"; exit 1; }
+          base=$(sed -nE '1s/^([0-9]+\.[0-9]+)\..*/\1/p' VERSION)
+          [ -n "$base" ] || { echo "no version in VERSION"; exit 1; }
           n=$(git tag -l "v$base.*" | sed "s/^v$base\.//" | grep -xE '[0-9]+' | sort -n | tail -n 1)
           echo "version=$base.$(( ${n:-0} + 1 ))" >> "$GITHUB_OUTPUT"
 

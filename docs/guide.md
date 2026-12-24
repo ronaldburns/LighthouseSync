@@ -31,7 +31,8 @@ irm https://github.com/ronaldburns/LighthouseSync/releases/latest/download/insta
 ```
 
 It installs the driver into `%LOCALAPPDATA%\QuestLHSync\questlhsync` and registers it with SteamVR.
-If you had QuestLHSync there, it's replaced, and your base stations and settings stay. SteamVR can stay
+The folder's name is from QuestLHSync, which LighthouseSync began as. If you have QuestLHSync or LHSync, it's
+taken out of SteamVR, and its files stay. SteamVR can stay
 open, and the new version loads the next time it starts. Only if SteamVR's
 `activateMultipleDrivers` setting still has to be turned on does the installer ask to close it.
 
@@ -62,7 +63,8 @@ command with `bash -s -- --no-auto-update` instead of `bash`.
 
 Download `LighthouseSync-quest-module-<version>.zip` or `LighthouseSync-pico-module-<version>.zip` from the
 [latest release](https://github.com/ronaldburns/LighthouseSync/releases/latest), install it in the
-Magisk app (**Modules > Install from storage**) and reboot. [Headsets](headsets.md) has more on each one, and on the
+Magisk app (**Modules > Install from storage**) and reboot. An older module, or QuestLHSync's, is removed at that
+reboot. [Headsets](headsets.md) has more on each one, and on the
 Pico 4 Ultra and the Galaxy XR.
 
 ### Then
@@ -157,10 +159,10 @@ These show up after you turn on **Developer pages** in Settings.
 | Setting | What it does |
 | --- | --- |
 | **Headset address** | The headset's IP address, for networks where it isn't found by itself |
-| **Preferred headset** | The serial number of the one to use when several answer |
-| **Any headset** | Also works with a headset that isn't on the list, if it runs the headset part. Never with a lighthouse headset |
+| **Headset** | Which one to use when several answer |
+| **Align lighthouse devices** | Off, trackers and controllers stay where SteamVR's own lighthouse tracking puts them. On by default |
 | **Gravity levelling** | Levels the room with the trackers' and controllers' own sensors while they rest. On by default |
-| **Steady base stations** | Uses the average of each base station's measurements instead of each new one. On by default |
+| **Hide devices until aligned** | Trackers and controllers only show up once LighthouseSync knows where they are |
 | **Wake base stations with SteamVR** | Turns 2.0 base stations on when SteamVR starts |
 | **When SteamVR quits** | Leaves base stations on, or puts them in standby or to sleep |
 | **Record every session** | Saves what the driver receives to a file, for bug reports |
@@ -170,8 +172,8 @@ These show up after you turn on **Developer pages** in Settings.
 
 With a wired headset, like an Index or a Vive, LighthouseSync switches itself off.
 
-Logs, recordings and saved alignments are in `%LOCALAPPDATA%\QuestLHSync`. The Settings page has a button
-that opens it.
+Logs, recordings and saved alignments are in `%LOCALAPPDATA%\LHSync`. The Settings page has a button
+that opens it. The dashboard's own settings are in `%LOCALAPPDATA%\QuestLHSync`, where everything was before 2.0.1.
 
 ## The Steam Frame's page
 
@@ -215,7 +217,7 @@ but it can't tell whether it's safe, so follow only people you trust.
 
 ## Uninstall
 
-- **PC.** This keeps your saved base stations and settings in `%LOCALAPPDATA%\QuestLHSync`:
+- **PC.** This keeps your saved base stations and settings in `%LOCALAPPDATA%\LHSync` and `%LOCALAPPDATA%\QuestLHSync`:
 
   ```powershell
   & ([scriptblock]::Create((irm https://github.com/ronaldburns/LighthouseSync/releases/latest/download/install.ps1))) -Uninstall

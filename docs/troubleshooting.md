@@ -8,7 +8,7 @@ The Overview page's title says what LighthouseSync is waiting for. Find it here.
 | --- | --- |
 | **Driver not loaded** | In SteamVR's settings, open **Startup / Shutdown > Manage add-ons** and turn on **questlhsync**, which is LighthouseSync's driver. Then restart SteamVR. |
 | **Driver not running** | Restart SteamVR. |
-| **Waiting for a supported headset** | Start your streaming app. If your headset isn't one of [these](headsets.md), turn on **Any headset** in Settings. |
+| **Waiting for a supported headset** | Start your streaming app, and check that your headset is one of [these](headsets.md). |
 | **Looking for the headset** | Wake the headset, and check that it's on the same network as the PC. If it still isn't found, enter its IP address under **Headset address** in Settings. Some routers block the search, and guest networks often keep devices apart. |
 | **Connecting** | Wait a moment. If it stays there, restart the headset. |
 | **No camera frames** | Put the headset on. The cameras only run while it tracks. |
@@ -16,7 +16,7 @@ The Overview page's title says what LighthouseSync is waiting for. Find it here.
 | **Finding the base stations** | Look around the room, and at each base station for a few seconds. |
 | **Waiting for OpenHouse...** | See [OpenHouse](openhouse.md#if-something-isnt-right). |
 | **Wired headset** | Nothing. LighthouseSync stays out of the way with a wired headset, like an Index or a Vive. |
-| **Turned off** | Turn the driver on again in SteamVR's settings file: `enable` under `driver_questlhsync`. |
+| **Turned off** | Turn on **Align lighthouse devices** in Settings. |
 
 ## Tracking
 
@@ -53,7 +53,10 @@ takes long, turn off bright lamps and close the curtains for a moment.
 ## Color cameras on a Steam Frame
 
 With color cameras plugged into the headset, some SteamOS versions send the same picture for both upper
-tracking cameras. LighthouseSync notices, leaves the copy out, and says so on the Overview page. The alignment
+tracking cameras. Since 2.0.1 the headset part, which is LHSync's, corrects the camera setting behind that. We
+haven't tried that on a headset with color cameras yet.
+
+If it still happens, LighthouseSync notices, leaves the copy out, and says so on the Overview page. The alignment
 goes on with the one that's left, which sees base stations on only one side.
 
 | SteamOS build | Both upper cameras work with color cameras plugged in |
@@ -61,7 +64,7 @@ goes on with the one that's left, which sees base stations on only one side.
 | 20261022 | Yes |
 | 20261106, 20261201, 20261214 | No |
 
-To get the other camera back, unplug the color cameras and **restart the headset**. Unplugging alone isn't
+To get the other camera back then, unplug the color cameras and **restart the headset**. Unplugging alone isn't
 enough.
 
 ## Base station power
@@ -86,13 +89,13 @@ find the problem:
 
 - the version, and which headset, base stations and streaming app you use
 - what the Overview page says
-- the PC's log, with **Copy all** on the Log page, or `%LOCALAPPDATA%\QuestLHSync\questlhsync.log`
-- the headset's log on a Steam Frame: `journalctl --user -u questlhsync`
+- the PC's log, with **Copy all** on the Log page, or `%LOCALAPPDATA%\LHSync\lhsync.log`
+- the headset's log on a Steam Frame: `journalctl --user -u lhsync`
 - for tracking problems, a recording: **Record session** on the Diagnostics page while it happens
 
 Logs and recordings have no pictures in them, but they do have your devices' serial numbers and where
 everything is in your room. Issues are public, so look through a log before you post it. If you have a recording, say
 so instead of attaching it.
 
-Please don't report LighthouseSync's problems to CreoleVR. If the same thing happens with
-[QuestLHSync](https://github.com/CreoleVR/QuestLHSync) itself, its author will want to know.
+Please don't report LighthouseSync's problems to LHSync's authors. If the same thing happens with
+[LHSync](https://github.com/LHSync/LHSync) itself, they will want to know.

@@ -1,14 +1,16 @@
 # Third-party notices for LighthouseSync's additions
 
-These come on top of `THIRD_PARTY_NOTICES.md`, which covers what LighthouseSync shares with QuestLHSync. Release
+These come on top of `THIRD_PARTY_NOTICES.md`, which covers what LighthouseSync shares with LHSync. Of
+those, the release packages have OpenVR's `openvr_api.dll` and Frida. doctest, PlutoVG, SDL, the OpenXR and Monado headers
+and what's fetched for LHSync's installers aren't in them. Release
 packages have the full text of every license named in either file in their `licenses` folder.
 
-## QuestLHSync
+## LHSync and QuestLHSync
 
-LighthouseSync is a fork of QuestLHSync. Copyright (c) 2026 CreoleVR. Licensed under the MIT License; the complete text
-is in `LICENSE`.
+LighthouseSync is built on LHSync 2.0, and was built on QuestLHSync before. Copyright (c) 2026 CreoleVR. Licensed under
+the MIT License; the complete text is in `LICENSE`.
 
-Source: https://github.com/CreoleVR/QuestLHSync
+Source: https://github.com/LHSync/LHSync and https://github.com/CreoleVR/QuestLHSync
 
 ## Dear ImGui 1.92.9b
 
@@ -48,7 +50,7 @@ Source: https://github.com/KhronosGroup/Vulkan-Headers
 
 ## OpenHouse
 
-`src/common/openhouse_room.h` is a copy of OpenHouse's `include/lh/room_shm.h`, which describes how it shares the
+`lhs/common/openhouse_room.h` is a copy of OpenHouse's `include/lh/room_shm.h`, which describes how it shares the
 positions of the base stations.
 
 Copyright (c) 2026 YusufOzmen01. Licensed under the MIT License; the complete text is in `third_party/openhouse/LICENSE`.
@@ -64,7 +66,7 @@ Source of this version: https://github.com/frida/frida/tree/17.10.0
 
 ## libsurvive
 
-No code from libsurvive is in LighthouseSync. How a receiver's reports are laid out (`src/driver/gravity.cpp`) was
+No code from libsurvive is in LighthouseSync. How a receiver's reports are laid out (LHSync's `core/gravity`) was
 learned from its `driver_vive.c`. Thanks to Charles Lohr, J. David Berger, Michael W. Turvey and its other authors.
 
 Source: https://github.com/cntools/libsurvive

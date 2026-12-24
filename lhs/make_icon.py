@@ -4,7 +4,7 @@ icon the dashboard draws itself.
   python lhs/make_icon.py [path to QuestLHSync.exe]
 
 Renders each size with "QuestLHSync.exe --icon", then packs them as PNG images (zlib level 9) into one .ico, and writes
-the panel's sizes as PNG files. Run it after changing DrawIcon in src/dashboard/icon.cpp, then build.bat again.
+the panel's sizes as PNG files. Run it after changing DrawIcon in lhs/dashboard/icon.cpp, then build again.
 """
 import os
 import struct

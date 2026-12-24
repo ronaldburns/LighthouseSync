@@ -6,8 +6,9 @@
 - [How well it works](#how-well-it-works)
 - [What it can't do](#what-it-cant-do)
 
-The method is [QuestLHSync](https://github.com/CreoleVR/QuestLHSync)'s. LighthouseSync mainly changes what
-happens when a base station, the headset's tracking or the light in the room changes.
+The method and most of the code for it are [LHSync](https://github.com/LHSync/LHSync)'s, the successor of
+QuestLHSync. LighthouseSync mainly changes what happens when a base station, the headset's tracking or the light in the
+room changes.
 
 ## The problem
 
@@ -55,6 +56,9 @@ things happened:
 The spots from just before the jump tell which it was. If they can't, the alignment stays as it is. Either way, the
 spots that come after can still overrule it.
 
+Jumps of a few millimeters to centimeters are harder to see, because a head moves that much by itself. LighthouseSync
+compares each step with the ones just before and after it, and takes one that doesn't fit the movement for a jump.
+
 **Which way is level.** With three or more base stations, the cameras also show whether the base stations' space is tilted
 against the headset's. That takes a while to tell: from half a minute of sightings it's right within about 0.4°, but from
 a few seconds it can be 1° wrong. So a short look only counts if there's no level yet, or if it's off by more than such a
@@ -73,31 +77,41 @@ out.
 Measured in December 2026, in one room with four 2.0 base stations and a Steam Frame, on two walks around it: two and a
 half minutes with SteamVR's own lighthouse driver, and one and a half with OpenHouse. Both include looking at odd angles,
 and leaving the room and coming back. A tracker was fixed to the headset, so where the lighthouse driver had the tracker
-shows where the headset really was. The recordings run through the same code as the release.
+shows where the headset really was. The recordings run through the same alignment code as the release.
 
 | On the recordings | SteamVR's driver | OpenHouse |
 | --- | --- | --- |
-| How far the alignment is off, middle case | 2.7 cm | 2.3 cm |
-| How far it's off, 95% of the time | 7.0 cm or less | 10.5 cm or less |
-| The same, starting without a saved alignment | 1.9 cm, 4.9 cm or less | 2.6 cm, 7.8 cm or less |
+| How far the alignment is off, middle case | 1.9 cm | 2.6 cm |
+| How far it's off, 95% of the time | 4.9 cm or less | 7.8 cm or less |
+| The same, starting from a saved alignment | 2.2 cm, 5.1 cm or less | 2.1 to 3.2 cm, 6.7 to 8.4 cm or less |
 | First alignment, without a saved one | After 24 seconds | After 23 seconds |
 
 That's one walk each, so it doesn't say which driver is better. The numbers include the errors of the lighthouse driver's
 tracking and of the headset's, so the alignment alone is probably better than this.
 
-On the first walk, 727 light spots clearly came from other lights, and the lamp test left out 279 of them. Of the 3,063
-within a degree of a base station, it left out none.
+**The camera timing has to be learned first.** Those numbers are with how old this headset's pictures really are when they
+arrive, 5 to 7 ms, which LighthouseSync had learned in earlier sessions. With the 15 ms a new installation starts from, the
+first walk was 3.5 cm off in the middle case and up to 15.9 cm 95% of the time, and the second 2.3 and 7.8 cm. Updating
+from 1.28 keeps what was learned.
 
-Until 1.28.4 this page said 2.4 cm and 7.5 cm. Those were calculated with a camera timing the headset doesn't have.
+Version 1.28.6 and LHSync 2.0.0 by itself give the same numbers on these walks, within a few millimeters. When 1.28.6
+started from a saved alignment, the second walk was 1.7 cm off, because it had kept a slightly different level from the
+walk before.
 
-| When something changes | Before 1.28.3 | Now |
+**A third walk, with 2.0.1 itself,** in the same room with OpenHouse on 24 December 2026: 1.5 cm off in the middle case and
+2.4 cm or less 95% of the time, over two and a half minutes. The number for that walk is from the session as it was played.
+It also showed that LighthouseSync waited far too long for OpenHouse's room, which is fixed since.
+
+| When something changes | Without LighthouseSync's changes | With them |
 | --- | --- | --- |
 | SteamVR's space turns by 1.8°: how long trackers are off | 0.3 to 0.8 s, by up to 12 cm | About 2 ms |
-| The headset's space jumps by 12 cm and 6°: trackers in the 14 seconds after | 9 to 17 cm off | As accurate as before the jump |
-| 22 simulated rooms full of lamps: a wrong alignment at some point | In 12 | In none |
+| The headset's space jumps by 1.6 cm | Off by that until new sightings correct it | Corrected within 0.2 s |
+| OpenHouse's room takes long to settle: first alignment, on that third walk | 188 seconds after the first base station | 48 seconds |
+| 16 simulated rooms full of lamps: a wrong alignment at some point | In 12 | In none |
 
-The first row is the whole driver running under a stand-in for SteamVR. For the second, jumps were added to the real
-recording. The third is simulated.
+The first two rows are the whole driver running under a stand-in for SteamVR. The third is the recording of that walk,
+played through both. The last is simulated, in rooms that
+LighthouseSync was tuned on and LHSync wasn't.
 
 **Read these with care:** it's one room, one headset and one set of base stations. Yours can do better or worse. Rooms with
 both 1.0 and 2.0 base stations haven't been tested on real hardware, and following the headset's own jumps hasn't been
@@ -108,7 +122,7 @@ measured on it.
 - It needs to see base stations. If the cameras saw none in the three seconds before the headset's tracking jumped, it
   can take 15 seconds or more to recover.
 - If SteamVR's space is tilted by 1.5° or more against the headset's, the first alignment can be wrong, and can stay so for
-  minutes. That's from the [simulated rooms](../tests/README.md). Two real walks with up to 2.1° aligned right.
+  minutes. That's from the [simulated rooms](../lhs/tests/README.md). Two real walks with up to 2.1° aligned right.
 - It can't make the base stations or the headset track better than they do. If a tracker is covered, it's covered.
 - It doesn't correct your view, only trackers, controllers and other lighthouse devices.
 - It doesn't replace SteamVR's lighthouse driver. For more trackers per dongle, see [OpenHouse](openhouse.md).

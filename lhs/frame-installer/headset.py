@@ -32,17 +32,18 @@ class Failure(Exception):
 class Status:
     frame: bool = False      # a headset with SteamVR where a Steam Frame has it
     version: str = ""        # LighthouseSync's, "v1.28.5"
-    questlhsync: bool = False  # QuestLHSync's headset part, without LighthouseSync
+    other: str = ""          # QuestLHSync's or LHSync's headset part, without LighthouseSync
     repo: str = ""           # where its updates come from
     updates: bool = True     # automatic updates; on for a new install
 
 
 # Read in one go: starting something on the headset from inside a Flatpak takes a moment each time
 STATUS = r"""
-data=$HOME/.local/share/questlhsync units=$HOME/.config/systemd/user
+data=$HOME/.local/share units=$HOME/.config/systemd/user
 [ -x /opt/steamvr/bin/linuxarm64/vrpathreg ] && echo frame=yes
-echo "version=$(cat "$data/lhs/version" 2>/dev/null)"
-[ -f "$units/questlhsync.service" ] && echo service=yes
+echo "version=$(cat "$data/lighthousesync/version" 2>/dev/null || cat "$data/questlhsync/lhs/version" 2>/dev/null)"
+[ -f "$units/questlhsync.service" ] && echo service=QuestLHSync
+[ -f "$units/lhsync.service" ] && echo service=LHSync
 sed -n 's/^Environment=LHS_REPO=/repo=/p' "$units/lighthousesync-update.service" 2>/dev/null
 [ -e "$units/timers.target.wants/lighthousesync-update.timer" ] && echo updates=yes
 exit 0
@@ -52,7 +53,7 @@ exit 0
 def parse_status(text):
     found = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
     version = found.get("version", "").strip()
-    return Status(frame="frame" in found, version=version, questlhsync="service" in found and not version,
+    return Status(frame="frame" in found, version=version, other="" if version else found.get("service", ""),
                   repo=found.get("repo", "").strip(), updates="updates" in found or not version)
 
 
@@ -180,7 +181,7 @@ def view(status, tag, problem=""):
         return View("This isn't a Steam Frame", "This app only installs LighthouseSync on a Steam Frame. For a PC or "
                                                 "another headset, see the guide.")
     here, new = status.version.lstrip("v"), tag.lstrip("v")
-    remove = bool(here or status.questlhsync)
+    remove = bool(here or status.other)
     if not tag:
         if problem:
             return View(f"LighthouseSync {here} is installed" if here else "Can't look for LighthouseSync",
@@ -195,7 +196,7 @@ def view(status, tag, problem=""):
         return View(f"LighthouseSync {here} is installed", f"That's the latest version. {keeps}", "Install again", True, remove)
     if status.version:
         return View(f"LighthouseSync {new} is available", f"You have {here}. {restart}", f"Update to {new}", remove=remove)
-    if status.questlhsync:
-        return View(f"Install LighthouseSync {new}", f"It replaces QuestLHSync on this headset. {restart}", "Install", remove=remove)
+    if status.other:
+        return View(f"Install LighthouseSync {new}", f"It replaces {status.other} on this headset. {restart}", "Install", remove=remove)
     return View(f"Install LighthouseSync {new}", f"It takes about a minute and needs no password. {restart} "
                                                  "After that it keeps itself up to date.", "Install")
