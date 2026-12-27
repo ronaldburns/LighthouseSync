@@ -272,6 +272,7 @@ class EngineCore {
   PoseShift pulled_;        // the small ones since the first of a row of them, together
   int pulls_ = 0;           // how many; everything went along with the last one if pull_carried_
   bool pull_carried_ = false;
+  double drop_t_ = -1e18;  // s, a jump that moved the space: DropBefore, once it isn't taken back
   int picks_seen_ = 0;
   void DropBefore(double t);
   // raw: the stations as the source gives them (the frame follows these); placed_: as the solver gets them.

@@ -128,14 +128,15 @@ interruptions to them at eleven moments. The first kind is modelled on a real he
 | Its cameras are covered for 4 seconds, and it finds its place again | 1 to 37 s | Not at all in 10 of 11, 16 s in the other |
 | 30 seconds in another room, and the headset finds its place again | 2 to 31 s | Not at all in 8 of 11, up to 20 s in the others |
 | The headset's space really moves, by half a meter | Not at all | Not at all in 9 of 11, up to 5 s in the others |
-| ...or twice in half a second | Not at all in 10 of 11, 48 s in the other | Not at all in 9 of 11, 4 and 48 s in the others |
-| ...or once, while no base station is in sight | 0 to 21 s | 1 to 23 s |
+| ...or twice in half a second | Not at all in 10 of 11, 48 s in the other | Not at all in 10 of 11, 4 s in the other |
+| ...or once, while no base station is in sight | Not at all in 8 of 11, up to 21 s in the others | 1 to 23 s |
 
-The last three are the price for the others: LighthouseSync no longer believes every jump at once.
+That last one is the price for the others: LighthouseSync no longer believes every jump at once.
 
 Simulated rooms go further. There the headset gets 24 of these interruptions one after the other, picked at random. In 24
 such rooms with a Steam Frame, trackers were off for 92 minutes in all with 2.0.1 and for 4 minutes with 2.0.2, and never
-for more than 8 seconds at a time.
+for more than 8 seconds at a time. With only two base stations it was 101 minutes and 23 minutes, and up to 26 seconds at a
+time: the fewer base stations the cameras see, the longer it takes to tell.
 
 **Read these with care:** it's one room, one headset and one set of base stations. Yours can do better or worse. Rooms with
 both 1.0 and 2.0 base stations haven't been tested on real hardware, and following the headset's own jumps hasn't been

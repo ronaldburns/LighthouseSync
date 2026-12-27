@@ -245,7 +245,7 @@ bool Solver::Proven(double t, double yaw, V3 T) {
     double a, b;
     Nearest(P, Zq, r.O[n], r.D[n], k, a);
     Nearest(P0, Zq0, r.O[n], r.D[n], k, b);
-    if (std::min(a, b) < GATE) (a < b ? knew : slid)++;
+    if (std::min(a, b) < GATE) (a < b + INLIER ? knew : slid)++;
   }
   return knew >= kProofMin && knew > 2 * slid;
 }

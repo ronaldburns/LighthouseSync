@@ -121,6 +121,7 @@ class Simulation {
   }
   void Cover(bool on) { elsewhere_ = on; }  // its cameras
   void ComeBack() { elsewhere_ = false; }
+  void SeeOnly(int n) { seen_ = n; }  // the first n base stations
   void FindPlace() { jump_ = space_; }
   // ...in so many steps
   void FindPlaceIn(int steps, double apart) {
@@ -185,6 +186,7 @@ class Simulation {
   void Fill(room::Picture &picture, const Pose &head, double t) {
     const V3 eye = picture.eye();
     for (const Station &s : stations_) {
+      if (&s - &stations_[0] >= seen_) continue;
       if (setup_.chance ? random_.Chance(setup_.chance) : s.Lit(eye, t, shutter_.exposure) && random_.Chance(.9))
         picture.Add(s.p, 5, random_.Chance(setup_.bright ? .85 : .05) ? 255 : (int)random_(60, 220));
       // the laser off a glossy floor
@@ -217,6 +219,7 @@ class Simulation {
   Pose jump_, space_;
   double wander_deg_ = 0, wander_m_ = 0;
   bool ready_ = false, elsewhere_ = false;
+  int seen_ = 4;
   double pull_from_ = 0, pull_to_ = 0;
   double pose_rate_ = 90;
   double now_ = kStart, next_pose_ = kStart, next_tick_ = kStart, next_frame_ = kStart + 1;
@@ -486,6 +489,41 @@ void LostOften(unsigned seed) {
   Check(wrong < 5, "lost and found five times: off for %.1f s", wrong);
 }
 
+// ...further away each time, and it may move as well
+void LostOftenFar(unsigned seed) {
+  Simulation room(kHome, seed);
+  if (!room.ready()) return;
+  room::Random random(seed + 2000);
+  room.PosesAt(500);
+  room.Run(60, kNothing);
+  for (int i = 0; i < 5; i++) {
+    if (i == 2) room.Cover(true), room.MoveSpace(random(-10, 10), {random(-.3, .3), 0, random(-.3, .3)});
+    room.Slide(6, {random(-.4, .4), random(-.05, .05), random(-.4, .4)});
+    room.FindPlace();
+    room.Run(1, kNothing);
+  }
+  room.Cover(false);
+  const double wrong = Wrong(room, 40);
+  test::Note("LOST off for %.1f s", wrong);
+  Check(wrong < 6, "lost and found five times, far off: off for %.1f s", wrong);
+}
+
+// Real corrections of a few centimeters, again and again, with base stations in sight
+void CorrectsOften(const Setup &setup, unsigned seed) {
+  Simulation room(setup, seed);
+  if (!room.ready()) return;
+  room::Random random(seed + 3000);
+  room.PosesAt(500);
+  room.Run(60, kNothing);
+  double wrong = 0;
+  for (int i = 0; i < 100; i++) {
+    room.MoveSpace(random(-.3, .3), {random(-.03, .03), random(-.005, .005), random(-.03, .03)});
+    wrong += Wrong(room, 4);
+  }
+  test::Note("OFTEN off for %.1f s", wrong);
+  Check(wrong < 4, "100 corrections: off for %.1f s", wrong);
+}
+
 // It moves, and a small correction follows right after
 void MovesThenCorrects(const Setup &setup, double rate, unsigned seed) {
   Simulation room(setup, seed);
@@ -543,10 +581,11 @@ void TurnsAboutStation(unsigned seed) {
 }
 
 // Everything that can happen to it, one after the other
-void Mixed(const Setup &setup, double rate, unsigned seed) {
+void Mixed(const Setup &setup, double rate, unsigned seed, int stations = 4) {
   const bool frame = setup.headset == room::kSteamFrame;  // the others only see jumps of 5 cm and more
   Simulation room(setup, seed);
   if (!room.ready()) return;
+  room.SeeOnly(stations);
   room::Random random(seed + 1000);
   room.PosesAt(rate);
   room.Run(60, kNothing);
@@ -590,8 +629,8 @@ void Mixed(const Setup &setup, double rate, unsigned seed) {
     longest = std::max(longest, wrong - before);
   }
   test::Note("MIXED %.1f s in all, %.1f s at most, after %d events", wrong, longest, n);
-  Check(longest < 10, "off for %.1f s at most", longest);
-  Check(wrong < 60, "off for %.1f s in all", wrong);
+  Check(longest < (stations < 4 ? 28 : 10), "off for %.1f s at most", longest);
+  Check(wrong < (stations < 4 ? 120 : 60), "off for %.1f s in all", wrong);
 }
 
 // It jumps away as its cameras are covered, and back before they see anything again
@@ -637,9 +676,13 @@ std::vector<test::Case> test::AlignmentTests() {
     cases.push_back({"comeback/slides-in-sight-" + std::to_string(seed), [seed] { SlidesInSight(seed); }});
     cases.push_back({"comeback/moves-then-creeps-" + std::to_string(seed), [seed] { MovesThenCreeps(seed); }});
     cases.push_back({"comeback/turns-about-station-" + std::to_string(seed), [seed] { TurnsAboutStation(seed); }});
+    cases.push_back({"comeback/lost-often-far-" + std::to_string(seed), [seed] { LostOftenFar(seed); }});
+    cases.push_back({"comeback/corrects-often-" + std::to_string(seed), [seed] { CorrectsOften(kHome, seed); }});
+    cases.push_back({"comeback/corrects-often-lamps-" + std::to_string(seed), [seed] { CorrectsOften(kSetups[0], seed); }});
     cases.push_back({"comeback/moves-then-corrects-" + std::to_string(seed), [seed] { MovesThenCorrects(kHome, 500, seed); }});
     cases.push_back({"comeback/moves-then-corrects-quest-" + std::to_string(seed), [seed] { MovesThenCorrects(kQuestHome, 90, seed); }});
     cases.push_back({"mixed/frame-" + std::to_string(seed), [seed] { Mixed(kHome, 500, seed); }});
+    cases.push_back({"mixed/two-stations-" + std::to_string(seed), [seed] { Mixed(kHome, 500, seed, 2); }});
     cases.push_back({"mixed/quest-" + std::to_string(seed), [seed] { Mixed(kQuestHome, 90, seed); }});
     cases.push_back({"comeback/there-and-back-" + std::to_string(seed), [seed] { ThereAndBack(seed); }});
   }

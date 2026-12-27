@@ -971,7 +971,8 @@ bool EngineCore::CarryOrDoubt(double t, double yaw, V3 move, double dist_m) {
   const bool moved = solver_.Proven(t, yaw, move) || solver_.Returns(yaw, move);
   solver_.Jump(t, yaw, move, moved);
   if (moved) {
-    DropBefore(t);
+    if (drop_t_ > 0) DropBefore(drop_t_);
+    drop_t_ = t;
     MoveApplied(yaw, move);
   }
   return moved;
@@ -989,6 +990,7 @@ void EngineCore::ShiftSpace(const PoseShift &s) {
     return;
   }
   if (pull_carried_) MoveApplied(-pulled_.yaw, Ry(-pulled_.yaw) * pulled_.move * -1);
+  if (drop_t_ == pulled_.t) drop_t_ = -1e18;
   pull_carried_ = false;
   pulled_.move = Ry(s.yaw) * pulled_.move + s.move;
   pulled_.yaw += s.yaw;
@@ -1052,6 +1054,10 @@ Transform EngineCore::TickStep(double now) {
   if (int b = poses_.brk_id(); b != brk_seen_) {
     PoseBreak pb = poses_.last_break();
     if (pb.gap_s < kBrkJumpGap && CarryJump(pb)) brk_seen_ = b;
+  }
+  if (drop_t_ > 0 && now - drop_t_ > kShiftAlone) {
+    DropBefore(drop_t_);
+    drop_t_ = -1e18;
   }
   if (now - last_step_ < kStepEvery && StationsJumped()) {  // the frame at once, which is quick; the rest at the next step
     {

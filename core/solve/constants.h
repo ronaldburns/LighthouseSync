@@ -114,7 +114,7 @@ constexpr double kProofSpan = 3.0;     // s
 constexpr int kProofMin = 5;           // sightings
 constexpr int kOtherMin = 4;           // sightings
 constexpr int kOtherMargin = 3;        // sightings
-constexpr size_t kOthers = 12;
+constexpr size_t kOthers = 64;
 constexpr double kOtherSame = 0.03;    // m
 constexpr double kHeightKeep = 120.0;  // s
 
