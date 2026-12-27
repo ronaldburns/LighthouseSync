@@ -628,7 +628,7 @@ void EngineCore::FindStep(const std::map<std::string, std::pair<V3, M3>> &raw, d
   if (locked_) unlocked_ = -1;
   else if (unlocked_ < 0) unlocked_ = now;
   // One station reported in the wrong place looks like a tilted room too. So while the trackers say it's level, it is.
-  if (gravity_on_ && RotDeg(gravity_) < kOverruleFrom) return;
+  if (gravity_on_ && RotDeg(gravity_) < (sfile_.by_cameras ? kOverruleUntil : kOverruleFrom)) return;
   found_ = found_ && now - last_find_ < kFoundFor;
   const double every = found_ ? kFindEvery : locked_ || now - unlocked_ > kFindOften ? kFindSeldom : kFindEvery;
   if (now - last_find_ < every || now - (locked_ ? lock_time_ : unlocked_) < kFindAfter) return;

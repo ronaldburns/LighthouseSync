@@ -393,9 +393,13 @@ void MovedThenUnused(unsigned seed) {
   Check(room.Off() >= 0 && room.Off() < 0.05, "%.1f cm off in the end", room.Off() * 100);
 }
 
+// Too little for the cameras to look for a level, and too much to go back to the trackers' one
+const Setup kSaidLittle[] = {{"saved-level-said-4.2", 2, kUneven, 4.2, 1 / 30., 0.001, false, false, true, {9, 13, 6, 7}, room::kSteamFrame, 0, 4.2},
+                             {"saved-level-said-4.9", 2, kUneven, 4.9, 1 / 30., 0.001, false, false, true, {9, 13, 6, 7}, room::kSteamFrame, 0, 4.9}};
+
 // The level the cameras found is saved, and then it's wrong: the base stations were moved again
-void SavedLevelWrong(double saved, unsigned seed) {
-  Simulation room(kPutUpAgain[2], seed);
+void SavedLevelWrong(const Setup &setup, double saved, unsigned seed) {
+  Simulation room(setup, seed);
   if (!room.ready()) return;
   room.HoldRoom();
   room.Run(100, [](double, const Transform &) {});
@@ -407,7 +411,7 @@ void SavedLevelWrong(double saved, unsigned seed) {
   file.by_cameras = true;
   file.Save(path);
   room.Restart();
-  room.TellLevel(kPutUpAgain[2].told);
+  room.TellLevel(setup.told);
   double right = -1;
   room.Run(300, [&](double t, const Transform &) {
     if (room.Off() < 0 || room.Off() > 0.05) right = -1;
@@ -771,7 +775,10 @@ std::vector<test::Case> test::AlignmentTests() {
       cases.push_back({std::string("stations/") + setup.name + "-" + std::to_string(seed), [&setup, seed] { StationsMoved(setup, seed); }});
   for (int saved : {-12, 0, 5, 8, 17, 20})
     for (int seed = 1; seed <= 2; seed++)
-      cases.push_back({"stations/saved-level-" + std::to_string(saved) + "-" + std::to_string(seed), [saved, seed] { SavedLevelWrong(saved, seed); }});
+      cases.push_back({"stations/saved-level-" + std::to_string(saved) + "-" + std::to_string(seed), [saved, seed] { SavedLevelWrong(kPutUpAgain[2], saved, seed); }});
+  for (const Setup &setup : kSaidLittle)
+    for (int seed = 1; seed <= setup.seeds; seed++)
+      cases.push_back({std::string("stations/") + setup.name + "-" + std::to_string(seed), [&setup, seed] { SavedLevelWrong(setup, 12.1, seed); }});
   for (int seed = 1; seed <= 6; seed++) {
     const std::string n = std::to_string(seed);
     cases.push_back({"stations/one-wrong-" + n, [seed] { WrongStation(kUneven, 1, true, seed); }});
