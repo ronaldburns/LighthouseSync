@@ -137,9 +137,11 @@ struct Row {
 Row TitleBegin(const char *title, float right_w) {
   Row r{ImGui::GetCursorScreenPos(), 0};
   Title(title);
-  r.h = ImGui::GetItemRectSize().y;
+  ImVec2 ts = ImGui::GetItemRectSize();
+  r.h = ts.y;
   float w = ImGui::GetContentRegionAvail().x;
-  ImGui::SetCursorScreenPos(ImVec2(r.top.x + w - right_w, r.top.y + (r.h - S(34)) * 0.5f));
+  if (w < ts.x + S(16) + right_w) ImGui::SetCursorScreenPos(ImVec2(r.top.x, r.top.y + r.h + S(8)));  // under it
+  else ImGui::SetCursorScreenPos(ImVec2(r.top.x + w - right_w, r.top.y + (r.h - S(34)) * 0.5f));
   ImGui::BeginGroup();
   return r;
 }
@@ -627,54 +629,38 @@ const char *KindName(int k) {
   }
 }
 
-void PageTracking(Model &m, View &v, Actions &) {
-  static const char *views[] = {"From above", "From the front"};
-  float sw = 0;
-  for (const char *s : views) sw += Measure(s, g_fonts.medium, kBody).x + S(24);
-  Row r = TitleBegin("Tracking view", sw + S(6));
-  Segmented("view", &v.track_view, views, 2);
-  TitleEnd(r);
-  if (!m.vr) {
-    Notice("The tracking view shows SteamVR's devices once SteamVR has a headset.", col::accent);
-    Gap(8);
-  }
+ImVec2 Flat(const float *p, bool top) { return top ? ImVec2(p[0], p[2]) : ImVec2(p[0], -p[1]); }
 
-  float W = ImGui::GetContentRegionAvail().x, gap = S(16), lw = S(290);
-  float H = std::max(S(320), ImGui::GetContentRegionAvail().y - S(4));
-  ImVec2 o = ImGui::GetCursorScreenPos();
-  float cw = W - lw - gap;
-  ImDrawList *dl = ImGui::GetWindowDrawList();
-  dl->AddRectFilled(o, ImVec2(o.x + cw, o.y + H), ImGui::GetColorU32(col::card), S(10));
-  dl->AddRect(o, ImVec2(o.x + cw, o.y + H), ImGui::GetColorU32(Alpha(col::line, 0.55f)), S(10), 0, S(1));
-  dl->PushClipRect(ImVec2(o.x + S(1), o.y + S(1)), ImVec2(o.x + cw - S(1), o.y + H - S(1)), true);
-
-  bool top = v.track_view == 0;
-  auto P = [&](const float *p) { return top ? ImVec2(p[0], p[2]) : ImVec2(p[0], -p[1]); };
-  ImVec2 lo(-1.5f, top ? -1.5f : -2.2f), hi(1.5f, top ? 1.5f : 0.2f);
-  auto grow = [&](ImVec2 q) {
-    lo.x = std::min(lo.x, q.x); lo.y = std::min(lo.y, q.y);
-    hi.x = std::max(hi.x, q.x); hi.y = std::max(hi.y, q.y);
-  };
+// what a picture has to show, in metres
+ImRect Shown(const Model &m, bool top) {
+  ImRect r(-1.5f, top ? -1.5f : -2.2f, 1.5f, top ? 1.5f : 0.2f);
   if (m.have_play_area)
-    for (auto &c : m.play_area) grow(P(c));
-  for (const Device &d : m.devices) grow(P(d.p));
-  float margin = 0.6f;
-  lo.x -= margin; lo.y -= margin; hi.x += margin; hi.y += margin;
-  float pad = S(24);
-  float scale = std::min((cw - pad * 2) / (hi.x - lo.x), (H - pad * 2) / (hi.y - lo.y));
-  ImVec2 mid((lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f), cen(o.x + cw * 0.5f, o.y + H * 0.5f);
+    for (auto &c : m.play_area) r.Add(Flat(c, top));
+  for (const Device &d : m.devices) r.Add(Flat(d.p, top));
+  return r;
+}
+
+// the room from above or from the front, from o to e on screen, with mid in its middle and scale pixels per metre
+void RoomPicture(const Model &m, bool top, const char *title, ImVec2 o, ImVec2 e, ImVec2 mid, float scale) {
+  ImDrawList *dl = ImGui::GetWindowDrawList();
+  dl->AddRectFilled(o, e, ImGui::GetColorU32(col::card), S(10));
+  dl->AddRect(o, e, ImGui::GetColorU32(Alpha(col::line, 0.55f)), S(10), 0, S(1));
+  dl->PushClipRect(ImVec2(o.x + S(1), o.y + S(1)), ImVec2(e.x - S(1), e.y - S(1)), true);
+
+  auto P = [&](const float *p) { return Flat(p, top); };
+  ImVec2 cen((o.x + e.x) * 0.5f, (o.y + e.y) * 0.5f);
   auto Scr = [&](ImVec2 w) { return ImVec2(cen.x + (w.x - mid.x) * scale, cen.y + (w.y - mid.y) * scale); };
   auto World = [&](ImVec2 s) { return ImVec2(mid.x + (s.x - cen.x) / scale, mid.y + (s.y - cen.y) / scale); };
 
   // a metre grid, the origin brighter
-  ImVec2 wl = World(o), wh = World(ImVec2(o.x + cw, o.y + H));
+  ImVec2 wl = World(o), wh = World(e);
   for (int gx = (int)floorf(wl.x); gx <= (int)ceilf(wh.x); gx++) {
     float x = Scr(ImVec2((float)gx, 0)).x;
-    dl->AddLine(ImVec2(x, o.y), ImVec2(x, o.y + H), ImGui::GetColorU32(gx == 0 ? Alpha(col::faint, 0.5f) : Alpha(col::line, 0.7f)), S(1));
+    dl->AddLine(ImVec2(x, o.y), ImVec2(x, e.y), ImGui::GetColorU32(gx == 0 ? Alpha(col::faint, 0.5f) : Alpha(col::line, 0.7f)), S(1));
   }
   for (int gy = (int)floorf(wl.y); gy <= (int)ceilf(wh.y); gy++) {
     float y = Scr(ImVec2(0, (float)gy)).y;
-    dl->AddLine(ImVec2(o.x, y), ImVec2(o.x + cw, y), ImGui::GetColorU32(gy == 0 ? Alpha(col::faint, 0.5f) : Alpha(col::line, 0.7f)), S(1));
+    dl->AddLine(ImVec2(o.x, y), ImVec2(e.x, y), ImGui::GetColorU32(gy == 0 ? Alpha(col::faint, 0.5f) : Alpha(col::line, 0.7f)), S(1));
   }
   // the play area: its outline from above, the floor from the front
   if (m.have_play_area) {
@@ -759,6 +745,15 @@ void PageTracking(Model &m, View &v, Actions &) {
   }
   std::stable_sort(tags.begin(), tags.end(), [](const Tag &x, const Tag &y) { return x.prio < y.prio; });
   ImGui::PushFont(g_fonts.body, kSmall);
+  auto name = [&](ImVec2 at, ImVec4 r, ImU32 c, const char *s) {
+    dl->AddRectFilled(ImVec2(r.x, r.y), ImVec2(r.z, r.w), ImGui::GetColorU32(Alpha(col::card, 0.7f)), S(3));
+    dl->AddText(ImVec2(IM_TRUNC(at.x), IM_TRUNC(at.y)), ImGui::GetColorU32(c), s);
+    taken.push_back(r);
+  };
+  if (*title) {
+    ImVec2 at(o.x + S(16), o.y + S(12)), ts = ImGui::CalcTextSize(title);
+    name(at, ImVec4(at.x - S(2), at.y, at.x + ts.x + S(2), at.y + ts.y), col::dim, title);
+  }
   for (const Tag &t : tags) {
     ImVec2 ts = ImGui::CalcTextSize(t.text.c_str());
     float g = S(5);
@@ -766,20 +761,19 @@ void PageTracking(Model &m, View &v, Actions &) {
                        ImVec2(t.at.x + t.r + g, t.at.y - ts.y * 0.5f), ImVec2(t.at.x - t.r - g - ts.x, t.at.y - ts.y * 0.5f)};
     for (ImVec2 sp : spots) {
       ImVec4 r(sp.x - S(2), sp.y, sp.x + ts.x + S(2), sp.y + ts.y);
-      if (r.x < o.x + S(4) || r.z > o.x + cw - S(4) || r.y < o.y + S(4) || r.w > o.y + H - S(30)) continue;
+      if (r.x < o.x + S(4) || r.z > e.x - S(4) || r.y < o.y + S(4) || r.w > e.y - S(30)) continue;
       bool hit = false;
       for (const ImVec4 &k : taken)
         if (r.x < k.z && k.x < r.z && r.y < k.w && k.y < r.w) { hit = true; break; }
       if (hit) continue;
-      dl->AddText(ImVec2(IM_TRUNC(sp.x), IM_TRUNC(sp.y)), ImGui::GetColorU32(t.col), t.text.c_str());
-      taken.push_back(r);
+      name(sp, r, t.col, t.text.c_str());
       break;
     }
   }
   ImGui::PopFont();
   // scale and orientation
   {
-    ImVec2 b(o.x + S(16), o.y + H - S(18));
+    ImVec2 b(o.x + S(16), e.y - S(18));
     dl->AddLine(b, ImVec2(b.x + scale, b.y), ImGui::GetColorU32(col::dim), S(2));
     dl->AddLine(ImVec2(b.x, b.y - S(4)), ImVec2(b.x, b.y + S(4)), ImGui::GetColorU32(col::dim), S(2));
     dl->AddLine(ImVec2(b.x + scale, b.y - S(4)), ImVec2(b.x + scale, b.y + S(4)), ImGui::GetColorU32(col::dim), S(2));
@@ -787,13 +781,51 @@ void PageTracking(Model &m, View &v, Actions &) {
     dl->AddText(ImVec2(b.x + scale + S(8), b.y - ImGui::GetFontSize() * 0.5f), ImGui::GetColorU32(col::dim), "1 m");
     const char *hint = top ? "Forward is up" : "Floor at the line";
     ImVec2 hs = ImGui::CalcTextSize(hint);
-    dl->AddText(ImVec2(o.x + cw - S(16) - hs.x, b.y - hs.y * 0.5f), ImGui::GetColorU32(col::faint), hint);
+    dl->AddText(ImVec2(e.x - S(16) - hs.x, b.y - hs.y * 0.5f), ImGui::GetColorU32(col::faint), hint);
     ImGui::PopFont();
   }
   dl->PopClipRect();
+}
+
+void PageTracking(Model &m, View &v, Actions &) {
+  static const char *views[] = {"Both", "From above", "From the front"};
+  float sw = 0;
+  for (const char *s : views) sw += Measure(s, g_fonts.medium, kBody).x + S(24);
+  Row r = TitleBegin("Tracking view", sw + S(6));
+  Segmented("view", &v.track_view, views, 3);
+  TitleEnd(r);
+  if (!m.vr) {
+    Notice("The tracking view shows SteamVR's devices once SteamVR has a headset.", col::accent);
+    Gap(8);
+  }
+
+  float W = ImGui::GetContentRegionAvail().x, gap = S(16), lw = S(290);
+  float H = std::max(S(320), ImGui::GetContentRegionAvail().y - S(4));
+  ImVec2 o = ImGui::GetCursorScreenPos();
+  const bool under = W < S(540);  // no room for the list on the right
+  if (under) lw = W;
+  float cw = under ? W : W - lw - gap, pad = S(44);
+  const bool both = v.track_view == 0, draw[2] = {v.track_view != 2, v.track_view != 1};
+  ImRect in[2] = {Shown(m, true), Shown(m, false)}, at[2];
+  at[0] = at[1] = ImRect(o, ImVec2(o.x + cw, o.y + H));
+  if (both && cw > H * 1.25f) {
+    at[0].Max.x = IM_TRUNC(o.x + (cw - gap) * 0.5f);
+    at[1].Min.x = at[0].Max.x + gap;
+  } else if (both) {
+    float a = in[0].GetHeight(), b = in[1].GetHeight();
+    at[0].Max.y = IM_TRUNC(o.y + pad * 2 + (H - gap - pad * 4) * a / (a + b));
+    at[1].Min.y = at[0].Max.y + gap;
+  }
+  float scale = 1e9f;
+  for (int i = 0; i < 2; i++)
+    if (draw[i])
+      scale = std::min({scale, (at[i].GetWidth() - pad * 2) / in[i].GetWidth(), (at[i].GetHeight() - pad * 2) / in[i].GetHeight()});
+  for (int i = 0; i < 2; i++)
+    if (draw[i])
+      RoomPicture(m, i == 0, both ? views[i + 1] : "", at[i].Min, at[i].Max, in[i].GetCenter(), scale);
 
   // the devices, listed
-  ImGui::SetCursorScreenPos(ImVec2(o.x + cw + gap, o.y));
+  ImGui::SetCursorScreenPos(under ? ImVec2(o.x, o.y + H + gap) : ImVec2(o.x + cw + gap, o.y));
   ImGui::BeginGroup();
   CardsBegin();
   CardBegin(lw);

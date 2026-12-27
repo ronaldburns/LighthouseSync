@@ -399,12 +399,14 @@ int RunPreview(const char *dir, const char *kind, int w, int h, float scale) {
   NoActions acts;
   swr::Image img;
   img.Resize(w, h);
-  static const char *names[] = {"overview", "stations", "devices", "tracking", "settings", "updates", "cameras", "diagnostics", "log", "cameras-around"};
+  static const char *names[] = {"overview", "stations", "devices", "tracking", "settings", "updates", "cameras", "diagnostics", "log", "cameras-around",
+                                "tracking-above", "tracking-front"};
   int fails = 0;
-  for (int p = 0; p <= ui::kPageCount; p++) {
+  for (int p = 0; p < ui::kPageCount + 3; p++) {
     ui::View v;
-    v.page = p < ui::kPageCount ? p : ui::kCameras;
+    v.page = p < ui::kPageCount ? p : p == ui::kPageCount ? ui::kCameras : ui::kTracking;
     v.cam_view = p == ui::kPageCount;
+    v.track_view = std::max(0, p - ui::kPageCount);
     for (int f = 0; f < 3; f++) {
       ui::AtlasNewFrame(atlas);
       ImGui::NewFrame();
