@@ -22,7 +22,7 @@ one-line installs and automatic updates.
 **[Questions](#questions)** ·
 **[Guide](../docs/guide.md)** ·
 **[Troubleshooting](../docs/troubleshooting.md)** ·
-**[What's new in 2.0.1](../docs/releases/2.0.1.md)**
+**[What's new in 2.0.2](../docs/releases/2.0.2.md)**
 
 ## What it does
 
@@ -218,7 +218,7 @@ itself.
 | [Report a problem or an idea](https://github.com/ronaldburns/LighthouseSync/issues/new/choose) | When troubleshooting didn't help, or something is missing |
 | [OpenHouse](../docs/openhouse.md) | Several trackers on one dongle, and mixed base stations |
 | [How it works](../docs/how-it-works.md) | The method, the measurements and the limits |
-| [Release notes](../docs/releases/2.0.1.md) and [changelog](../CHANGELOG.md) | What changed in each version |
+| [Release notes](../docs/releases/2.0.2.md) and [changelog](../CHANGELOG.md) | What changed in each version |
 | [Security and privacy](SECURITY.md) | What it sends, who can connect, and checking downloads |
 | [Contributing](CONTRIBUTING.md) and [development](../docs/development.md) | Building it, how releases are made, and making your own fork |
 

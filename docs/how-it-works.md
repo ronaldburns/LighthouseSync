@@ -53,11 +53,14 @@ things happened:
 - The headset's whole space moved. The alignment has to move with it.
 - The headset had lost its place, and the jump brought it back. The alignment was right all along.
 
-The spots from just before the jump tell which it was. If they can't, the alignment stays as it is. Either way, the
-spots that come after can still overrule it.
+The spots from the last seconds before the jump tell which it was. If there were none, as on the way back from another
+room, the alignment stays as it is. LighthouseSync keeps the other possibility in mind, and the first few spots after the
+jump decide between the two.
 
 Jumps of a few millimeters to centimeters are harder to see, because a head moves that much by itself. LighthouseSync
 compares each step with the ones just before and after it, and takes one that doesn't fit the movement for a jump.
+Several of them in a row are something else: when you take the headset off, its tracking can slide away and be pulled back
+by a centimeter, 30 times a second. Its space hasn't moved then, so the alignment stays.
 
 **Which way is level.** With three or more base stations, the cameras also show whether the base stations' space is tilted
 against the headset's. That takes a while to tell: from half a minute of sightings it's right within about 0.4°, but from
@@ -113,14 +116,24 @@ The first two rows are the whole driver running under a stand-in for SteamVR. Th
 played through both. The last is simulated, in rooms that
 LighthouseSync was tuned on and LHSync wasn't.
 
+**Taking the headset off, and coming back.** That's what 2.0.2 is about. We took three of the recorded walks and added
+interruptions to them at eleven moments. The first kind is modelled on a real headset that was being taken off:
+
+| Added to the walks | 2.0.1 | 2.0.2 |
+| --- | --- | --- |
+| The headset is taken off and its tracking slides: how long trackers are off, by about 26 cm | 20 to 59 s | Not at all |
+| ...and it's asleep for 20 seconds after that | 9 to 51 s | Not at all in 8 of 11, up to 18 s in the others |
+| 30 seconds in another room, and the headset finds its place again | 2 to 31 s | Not at all in 8 of 11, up to 20 s in the others |
+| The headset's space really moves meanwhile | 0 to 21 s | 1 to 23 s |
+
 **Read these with care:** it's one room, one headset and one set of base stations. Yours can do better or worse. Rooms with
 both 1.0 and 2.0 base stations haven't been tested on real hardware, and following the headset's own jumps hasn't been
 measured on it.
 
 ## What it can't do
 
-- It needs to see base stations. If the cameras saw none in the three seconds before the headset's tracking jumped, it
-  can take 15 seconds or more to recover.
+- It needs to see base stations. If the headset's space moved while its cameras saw none, trackers are off until they've
+  seen one again for a few seconds, and sometimes for 20 seconds or more.
 - If SteamVR's space is tilted by 1.5° or more against the headset's, the first alignment can be wrong, and can stay so for
   minutes. That's from the [simulated rooms](../lhs/tests/README.md). Two real walks with up to 2.1° aligned right.
 - It can't make the base stations or the headset track better than they do. If a tracker is covered, it's covered.

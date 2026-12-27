@@ -2,6 +2,16 @@
 
 What LighthouseSync changed, newest first. The first two numbers of a version are the version of [LHSync](https://github.com/LHSync/LHSync/releases) it's built on, so 2.0.1 is LHSync 2.0 with LighthouseSync's own changes. Up to 1.28 that was [QuestLHSync](https://github.com/CreoleVR/QuestLHSync/releases), which LHSync replaced. The downloads and pull requests from then are in [LighthouseSync-old](https://github.com/ronaldburns/LighthouseSync-old/releases).
 
+## 2.0.2 (2026-12-26)
+
+- **Taking the headset off no longer throws the trackers off.** They could be 25 cm away for up to a minute after you put it back on.
+- **The same for leaving the room and coming back.**
+- **The Tracking view shows the room from above and from the front at once.**
+- **Built on LHSync 2.0.1,** which fixes Steam Frames that lost one of their two upper cameras.
+- **One reason fixed for a Steam Frame's cameras not being found** until the headset is restarted.
+
+Everything in detail: [release notes for 2.0.2](docs/releases/2.0.2.md).
+
 ## 2.0.1 (2026-12-24)
 
 - **Built on LHSync 2.0,** the successor of QuestLHSync, which has ended. The dashboard, the tracking fixes, the extra headsets and the updates are all still here.
