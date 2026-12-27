@@ -9,7 +9,7 @@ LighthouseSync doesn't install OpenHouse or change your dongles. For that, follo
 own instructions.
 
 > **Tested on real hardware** with OpenHouse 1.0.5, one dongle, two Vive trackers, four 2.0 base stations and a Steam
-> Frame, most recently with LighthouseSync 2.0. Rooms with both 1.0 and 2.0 base stations, and several dongles, are only tested with simulated data so far.
+> Frame, most recently with LighthouseSync 2.0.
 
 ## What LighthouseSync does with it
 

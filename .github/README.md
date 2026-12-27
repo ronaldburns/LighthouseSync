@@ -181,8 +181,8 @@ The [guide](../docs/guide.md) has the details, settings, updates and uninstallin
 [OpenHouse](https://github.com/YusufOzmen01/openhouse) is an open replacement for SteamVR's own
 lighthouse driver. With its Doorman firmware, one dongle runs up to ten trackers and controllers,
 and it can use 1.0 and 2.0 base stations in one room. LighthouseSync works with either driver, so
-there's nothing to set. It's tested on real hardware with 2.0 base stations. Mixed rooms are only
-tested with simulated data so far. More in the [OpenHouse guide](../docs/openhouse.md).
+there's nothing to set. It's tested on real hardware with 2.0 base stations. More in the
+[OpenHouse guide](../docs/openhouse.md).
 
 ## Questions
 
@@ -202,8 +202,7 @@ picture for both upper tracking cameras. The headset part corrects that since 2.
 Overview page says so if it still happens. See [troubleshooting](../docs/troubleshooting.md#color-cameras-on-a-steam-frame).
 
 **Does it work with my headset?** See [Headsets](../docs/headsets.md). It covers the Steam Frame, every
-Quest, the Pico 4 and the Galaxy XR. So far, only the Steam Frame has been tried with LighthouseSync
-itself.
+Quest, the Pico 4 and the Galaxy XR.
 
 **Can I follow somebody's fork?** Yes, from the Updates page. See
 [following somebody's fork](../docs/guide.md#following-somebodys-fork).

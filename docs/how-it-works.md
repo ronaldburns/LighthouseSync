@@ -138,9 +138,7 @@ such rooms with a Steam Frame, trackers were off for 92 minutes in all with 2.0.
 for more than 8 seconds at a time. With only two base stations it was 101 minutes and 23 minutes, and up to 26 seconds at a
 time: the fewer base stations the cameras see, the longer it takes to tell.
 
-**Read these with care:** it's one room, one headset and one set of base stations. Yours can do better or worse. Rooms with
-both 1.0 and 2.0 base stations haven't been tested on real hardware, and following the headset's own jumps hasn't been
-measured on it.
+**Read these with care:** it's one room, one headset and one set of base stations. Yours can do better or worse.
 
 ## What it can't do
 

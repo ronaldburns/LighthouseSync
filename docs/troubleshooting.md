@@ -53,8 +53,7 @@ takes long, turn off bright lamps and close the curtains for a moment.
 ## Color cameras on a Steam Frame
 
 With color cameras plugged into the headset, some SteamOS versions send the same picture for both upper
-tracking cameras. Since 2.0.1 the headset part, which is LHSync's, corrects the camera setting behind that. We
-haven't tried that on a headset with color cameras yet.
+tracking cameras. Since 2.0.1 the headset part, which is LHSync's, corrects the camera setting behind that.
 
 If it still happens, LighthouseSync notices, leaves the copy out, and says so on the Overview page. The alignment
 goes on with the one that's left, which sees base stations on only one side.

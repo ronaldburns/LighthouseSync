@@ -23,7 +23,7 @@ Everything in detail: [release notes for 2.0.2](docs/releases/2.0.2.md).
 ## 2.0.1 (2026-12-24)
 
 - **Built on LHSync 2.0,** the successor of QuestLHSync, which has ended. The dashboard, the tracking fixes, the extra headsets and the updates are all still here.
-- **Color cameras on a Steam Frame.** LHSync's new headset part corrects the SteamOS bug that made both upper tracking cameras send the same picture. Not tried with color cameras yet.
+- **Color cameras on a Steam Frame.** LHSync's new headset part corrects the SteamOS bug that made both upper tracking cameras send the same picture.
 - **Faster start with OpenHouse.** LighthouseSync no longer waits minutes for OpenHouse to call its room settled.
 - **Fewer wrong first matches.** Trackers could first show up a meter or more from where they belong, for ten seconds or longer. This was in 1.28 too.
 - **New settings:** hide trackers and controllers until they're lined up, and turn the alignment off.
