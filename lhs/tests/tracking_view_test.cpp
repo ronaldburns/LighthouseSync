@@ -452,8 +452,10 @@ void OnePage() {
 }
 
 void HowOften() {
-  Check(ui::Every(ui::kTracking, true) <= 1 / 30. + 1e-9, "30 times a second in the window in use");
-  Check(ui::Every(ui::kTracking, false) >= 0.1 - 1e-9 && ui::Every(ui::kTracking, false) < 0.2, "10 times next to a game");
+  for (int page : {ui::kTracking, ui::kCameras}) {
+    Check(Close((float)ui::Every(page, true), 1 / 30.f, 1e-4f), "30 times a second in the window in use");
+    Check(Close((float)ui::Every(page, false), 0.1f, 1e-4f), "10 times next to a game");
+  }
   Check(ui::Every(ui::kOverview, true) >= 0.2 - 1e-9, "the pages that don't move less often");
 }
 

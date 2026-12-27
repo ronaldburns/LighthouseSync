@@ -1172,6 +1172,7 @@ struct App : Actions {
         return (desk_view.page == page_no && hwnd && IsWindowVisible(hwnd) && !IsIconic(hwnd)) ||
                (vr_view.page == page_no && vr_up && vr::VROverlay()->IsOverlayVisible(page.main));
       };
+      if (on(ui::kOverview) || on(ui::kStations)) ble::Listen(5);  // they show whether each base station is on
       oh.Poll(m.now, server_up && ui::Openhouse(m) && on(ui::kDevices));
       m.oh = oh.info;
       if (!on(ui::kDevices)) {
@@ -1203,7 +1204,7 @@ struct App : Actions {
     StopVr();
     if (hwnd) ShowWindow(hwnd, SW_HIDE);
     if (vr_gone && m.prefs.on_quit)
-      ble::PowerAllAndWait(m.prefs.on_quit == 1 ? kCmdStandby : kCmdSleep, m.prefs.known_stations, 12);
+      ble::PowerAllAndWait(m.prefs.on_quit == 1 ? kCmdStandby : kCmdSleep, m.prefs.known_stations, 20);  // about 3 s each
     ble::Stop();
     oh.Stop();
     link.Stop();
@@ -1331,6 +1332,7 @@ int SelfTest(App &app, HINSTANCE inst, const std::string &out) {
   }
 
   ble::Start();
+  ble::Listen(60);
   int bs = 0;
   bool scanning = false;
   for (double t0 = Now(); Now() - t0 < 40; Sleep(200)) ble::Fill(bs, scanning, m.power);

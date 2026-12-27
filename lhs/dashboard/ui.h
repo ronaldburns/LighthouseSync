@@ -30,8 +30,8 @@ struct View {
 // The seconds from one drawing of a page to the next. Two of them show something moving. used: its window is the one in
 // use, not one next to a game
 inline double Every(int page, bool used) {
-  if (page == kTracking) return used ? 1 / 30. : 1 / 10.;
-  return page == kCameras ? 1 / 30. : 0.2;
+  if (page == kTracking || page == kCameras) return used ? 1 / 30. : 1 / 10.;
+  return 0.2;
 }
 
 // the frame's whole window, filling the display
