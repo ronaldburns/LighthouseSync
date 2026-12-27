@@ -956,13 +956,6 @@ void EngineCore::DropBefore(double t) {
   timing_.DropBefore(t + pose_delay_);
 }
 
-// The headset space moved at t: the alignment, and what hangs on it, go along.
-void EngineCore::CarrySpace(double t, double yaw, V3 move, double dist_m) {
-  solver_.Carry(t, yaw, move);
-  if (dist_m >= kShiftKept || std::fabs(yaw) * kDeg >= kShiftKeptDeg) DropBefore(t);
-  MoveApplied(yaw, move);
-}
-
 void EngineCore::MoveApplied(double yaw, V3 move) {
   if (have_applied_) applied_ = Moved(applied_, yaw, move);
 }
@@ -970,42 +963,37 @@ void EngineCore::MoveApplied(double yaw, V3 move) {
 // A jump of the headset's tracking: its space moved, or it had lost its place and found it again, as after covered cameras or
 // a walk to another room. Then the alignment was right all along.
 bool EngineCore::CarryOrDoubt(double t, double yaw, V3 move, double dist_m) {
-  const bool small = dist_m < kShiftKept && std::fabs(yaw) * kDeg < kShiftKeptDeg;
-  if (solver_.Proven(t) || solver_.Returns(yaw, move)) {
-    CarrySpace(t, yaw, move, dist_m);
-    return true;
-  }
-  if (small) {
+  if (dist_m < kShiftKept && std::fabs(yaw) * kDeg < kShiftKeptDeg) {
     solver_.Nudge(t, yaw, move);
     MoveApplied(yaw, move);
     return true;
   }
-  solver_.Doubt(t, yaw, move);
-  return false;
+  const bool moved = solver_.Proven(t, yaw, move) || solver_.Returns(yaw, move);
+  solver_.Jump(t, yaw, move, moved);
+  if (moved) {
+    DropBefore(t);
+    MoveApplied(yaw, move);
+  }
+  return moved;
 }
 
 void EngineCore::ShiftSpace(const PoseShift &s) {
   const bool small = s.dist_m < kPullMost && std::fabs(s.yaw) * kDeg < kPullMostDeg;
-  const bool alone = !small || s.t - pull_t_ > kShiftAlone;
-  shift_t_ = s.t;
+  const bool pulled = small && s.t - pull_t_ < kShiftAlone && solver_.TakeBack();
   pull_t_ = small ? s.t : -1e18;
-  if (alone) {
-    const bool carried = CarryOrDoubt(s.t, s.yaw, s.move, s.dist_m);
+  if (!pulled) {
+    pull_carried_ = CarryOrDoubt(s.t, s.yaw, s.move, s.dist_m);
     pulls_ = 1;
     pulled_ = s;
-    pull_carried_ = small && carried;
-    emit_("head.space_moved", {FNum("jump_cm", s.dist_m * 100, 1), FNum("yaw_deg", s.yaw * kDeg, 2), FBool("carried", carried)});
+    emit_("head.space_moved", {FNum("jump_cm", s.dist_m * 100, 1), FNum("yaw_deg", s.yaw * kDeg, 2), FBool("carried", pull_carried_)});
     return;
   }
-  if (pull_carried_) {
-    solver_.Uncarry(pulled_.t, pulled_.yaw, pulled_.move);
-    MoveApplied(-pulled_.yaw, Ry(-pulled_.yaw) * pulled_.move * -1);
-    pull_carried_ = false;
-  }
+  if (pull_carried_) MoveApplied(-pulled_.yaw, Ry(-pulled_.yaw) * pulled_.move * -1);
+  pull_carried_ = false;
   pulled_.move = Ry(s.yaw) * pulled_.move + s.move;
   pulled_.yaw += s.yaw;
-  solver_.Doubt(s.t, pulled_.yaw, pulled_.move, ++pulls_ > 2);
-  if (pulls_ == 2) emit_("head.space_pulled", {FNum("jump_cm", s.dist_m * 100, 1)});
+  solver_.Jump(s.t, pulled_.yaw, pulled_.move, false);
+  if (++pulls_ == 2) emit_("head.space_pulled", {FNum("jump_cm", s.dist_m * 100, 1)});
 }
 
 // A jump between two poses under kBrkJumpGap apart: the head stayed, the headset space moved by J = pose_b *
@@ -1025,6 +1013,7 @@ bool EngineCore::CarryJump(const PoseBreak &pb) {
   double yaw = std::atan2(K.m[0][2] - K.m[2][0], K.m[0][0] + K.m[2][2]);
   const V3 move = pb.pb - Ry(yaw) * pa;
   const bool carry = CarryOrDoubt(pb.t, yaw, move, pb.dist_m);
+  pull_t_ = -1e18;
   emit_("head.pose_break", {FNum("gap_s", pb.gap_s, 2), FNum("jump_cm", pb.dist_m * 100, 0),
                             FNum("turn_deg", pb.deg, 1), FBool("carried", carry), FNum("carried_yaw_deg", yaw * kDeg, 1)});
   return true;
@@ -1051,10 +1040,14 @@ Transform EngineCore::TickStep(double now) {
     hmd_said_ = src;
     emit_("head.source", {FStr("source", src == 2 ? "headset_clock" : "host")});
   }
-  for (const PoseShift &s : poses_.TakeShifts()) ShiftSpace(s);
+  for (const PoseShift &s : poses_.TakeShifts()) {
+    ShiftSpace(s);
+    shifts_.push_back(s.t);
+    if (shifts_.size() > kShiftsKept) shifts_.pop_front();
+  }
   if (int b = poses_.brk_id(); b != brk_seen_) {
     PoseBreak pb = poses_.last_break();
-    if (pb.t == shift_t_) brk_seen_ = b;  // carried above
+    if (std::find(shifts_.begin(), shifts_.end(), pb.t) != shifts_.end()) brk_seen_ = b;  // done above
   }
   if (int b = poses_.brk_id(); b != brk_seen_) {
     PoseBreak pb = poses_.last_break();

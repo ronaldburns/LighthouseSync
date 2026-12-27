@@ -84,18 +84,17 @@ class Solver {
   void PoseBreak(double t);
   // Forgets the kept height. For a change of the stations' heights.
   void DropHeights();
-  // The headset space moved by J = (Ry(yaw), T) at t: the rays and camera frames before t, the alignments held and the
-  // held heights move with it.
-  void Carry(double t, double yaw, V3 T);
-  // The same for a jump too small to matter, whether the space moved or not.
+  // The headset's tracking jumped by J = (Ry(yaw), T) at t: its space moved, or it found its place again and the alignment
+  // was right all along. moved: the one that's likelier. The other one, and both for every alignment that was in question
+  // before, are kept, and the sightings after t decide (Step).
+  void Jump(double t, double yaw, V3 T, bool moved);
+  void Carry(double t, double yaw, V3 T) { Jump(t, yaw, T, true); }
+  // The same for a jump too small to matter: everything goes along.
   void Nudge(double t, double yaw, V3 T);
-  // A jump by J at t that may only be the headset finding its place again: nothing moves. The alignment moved by J is kept
-  // beside it, and the sightings after t decide (Step). again: J takes the place of the last one's.
-  void Doubt(double t, double yaw, V3 T, bool again = false);
-  void Uncarry(double t, double yaw, V3 T);  // takes back the last Carry
-  // Whether the sightings of the last kProofSpan s before t lie at the stations: the headset knew its place, so a jump at t
-  // moved its space.
-  bool Proven(double t);
+  bool TakeBack();  // takes back the last Jump or Nudge; false if the alignment is another one since
+  // Whether the headset knew its place before a jump by J at t, so its space moved: whether the sightings of the last
+  // kProofSpan s before it are nearer to the stations than they'd be if it had slid away by then and J took it back.
+  bool Proven(double t, double yaw, V3 T);
   bool Returns(double yaw, V3 T) const;  // whether J leads back to an alignment from before the last jumps
   int picks() const { return picks_; }  // times Step took another alignment kept from a jump
   double jumped() const { return other_t_; }  // time of the last jump
@@ -200,19 +199,26 @@ class Solver {
   double held_t_ = -1e18;  // time of the Step that last added to held_h_
   // The most held height of held, once held kHeightKeep s.
   static bool KeptHeight(const std::map<int, double> &held, double &h);
-  // Other alignments that may be the right one since the last jump, with their held heights, until the fit has inliers after
-  // it.
+  // Other alignments that may be the right one since the last jump, with their held heights, the likelier ones first.
   struct Other { X4 x{}; std::map<int, double> h; };
-  std::vector<Other> other_, undoubted_;  // undoubted_: as they were before the last Doubt
+  std::vector<Other> other_;
   double other_t_ = -1e18;  // the last jump
-  double doubt_t_ = -1e18;  // the last one that wasn't carried: sightings before it say nothing about the space since
+  double doubt_t_ = -1e18;  // the last one that likely didn't move the space: sightings before it don't prove anything later
+  struct Last {
+    bool can = false, moved = false;
+    double t = 0, yaw = 0;
+    V3 T;
+    std::vector<Other> other;
+    double other_t = 0, doubt_t = 0;
+  } last_;  // the last Jump or Nudge and what was before it, for TakeBack
   int picks_ = 0;
+  // The headset space moved by J: the rays and camera frames before t, the alignments held and the held heights go along.
   void Move(double t, double yaw, V3 T);
-  void Keep(Other o);
   void SightingsFrom(double t);
 
   Rays GetRays(double t0);
   void Support(const X4 &x, const std::vector<V3> &S, const std::vector<V3> &Z, const Rays &r, double gate, std::vector<int> &cnt) const;
+  std::vector<char> Fits(const X4 &x, const std::vector<V3> &S, const std::vector<V3> &Z, const Rays &r) const;  // the inliers
   static int Score(const std::vector<int> &c);
   static void Cells(const Rays &r, const std::vector<char> &use, std::vector<int> &cnt);
   // pivot: also fits a tilt of the stations about it (6 DOF, FitR::tilt); with axis (horizontal unit vector), only

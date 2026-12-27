@@ -120,6 +120,7 @@ constexpr double kBrkJumpGap = 0.2;  // s
 constexpr double kShiftAlone = 0.5;  // s
 constexpr double kPullMost = 0.05;   // m. A larger step is a jump of its own.
 constexpr double kPullMostDeg = 2;   // deg
+constexpr size_t kShiftsKept = 32;
 constexpr double kJumpVelSpan = 0.02;  // s. The pose before a jump moves on by its motion over this span before it.
 
 // Status.

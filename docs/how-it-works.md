@@ -53,15 +53,16 @@ things happened:
 - The headset's whole space moved. The alignment has to move with it.
 - The headset had lost its place, and the jump brought it back. The alignment was right all along.
 
-The spots from the last three seconds before the jump tell which it was. If they were where they belong, the headset knew
-its place, and the alignment moves along. If there were none, as on the way back from another room, it stays as it is.
-LighthouseSync keeps the other possibility in mind, and the first few spots after the jump decide between the two. Jumps
-of less than 2 cm are always followed, since they hardly matter.
+The spots from the last three seconds before the jump tell which it was: were they where they belong, or where they'd be
+if the headset had slid away? If the headset knew its place, the alignment moves along. If it didn't, or if there were no
+spots, as on the way back from another room, it stays as it is. LighthouseSync keeps the other possibility in mind, and the
+first few spots after the jump that fit only one of them decide. If the headset jumps again before that, all of them stay
+open. Jumps of less than 2 cm are always followed, since they hardly matter.
 
 Jumps of a few millimeters to centimeters are harder to see, because a head moves that much by itself. LighthouseSync
 compares each step with the ones just before and after it, and takes one that doesn't fit the movement for a jump.
-Several small ones within half a second are something else: when you take the headset off, its tracking can slide away and be pulled back
-by a centimeter, 30 times a second. Its space hasn't moved then, so the alignment stays.
+Several small ones within half a second are something else: when you take the headset off, its tracking can slide away and
+be pulled back by a centimeter, 30 times a second. Its space hasn't moved then, so the alignment stays.
 
 **Which way is level.** With three or more base stations, the cameras also show whether the base stations' space is tilted
 against the headset's. That takes a while to tell: from half a minute of sightings it's right within about 0.4°, but from
@@ -126,10 +127,15 @@ interruptions to them at eleven moments. The first kind is modelled on a real he
 | ...and it's asleep for 20 seconds after that | 9 to 51 s | Not at all in 8 of 11, up to 18 s in the others |
 | Its cameras are covered for 4 seconds, and it finds its place again | 1 to 37 s | Not at all in 10 of 11, 16 s in the other |
 | 30 seconds in another room, and the headset finds its place again | 2 to 31 s | Not at all in 8 of 11, up to 20 s in the others |
-| The headset's space really moves, by half a meter | Not at all | 0 to 8 s |
-| ...and it moves while no base station is in sight | 0 to 21 s | 1 to 23 s |
+| The headset's space really moves, by half a meter | Not at all | Not at all in 9 of 11, up to 5 s in the others |
+| ...or twice in half a second | Not at all in 10 of 11, 48 s in the other | Not at all in 9 of 11, 4 and 48 s in the others |
+| ...or once, while no base station is in sight | 0 to 21 s | 1 to 23 s |
 
-The last two are the price for the others: LighthouseSync no longer believes every jump at once.
+The last three are the price for the others: LighthouseSync no longer believes every jump at once.
+
+Simulated rooms go further. There the headset gets 24 of these interruptions one after the other, picked at random. In 24
+such rooms with a Steam Frame, trackers were off for 92 minutes in all with 2.0.1 and for 4 minutes with 2.0.2, and never
+for more than 8 seconds at a time.
 
 **Read these with care:** it's one room, one headset and one set of base stations. Yours can do better or worse. Rooms with
 both 1.0 and 2.0 base stations haven't been tested on real hardware, and following the headset's own jumps hasn't been
@@ -138,7 +144,7 @@ measured on it.
 ## What it can't do
 
 - It needs to see base stations. If the headset's space moved while its cameras saw none, trackers are off until they've
-  seen some again. That was up to 23 seconds in our tests.
+  seen some again. That was up to 26 seconds in our tests.
 - If SteamVR's space is tilted by 1.5° or more against the headset's, the first alignment can be wrong, and can stay so for
   minutes. That's from the [simulated rooms](../lhs/tests/README.md). Two real walks with up to 2.1° aligned right.
 - It can't make the base stations or the headset track better than they do. If a tracker is covered, it's covered.

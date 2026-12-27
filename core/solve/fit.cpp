@@ -50,6 +50,18 @@ void Solver::Support(const X4 &x, const std::vector<V3> &S, const std::vector<V3
   }
 }
 
+std::vector<char> Solver::Fits(const X4 &x, const std::vector<V3> &S, const std::vector<V3> &Z, const Rays &r) const {
+  std::vector<V3> P, Zq;
+  Predict(x, S, Z, P, Zq);
+  std::vector<char> fits(r.size());
+  for (size_t n = 0; n < r.size(); n++) {
+    int k; double a;
+    Nearest(P, Zq, r.O[n], r.D[n], k, a);
+    fits[n] = a < INLIER && (r.A.empty() || FromStation(r.A[n], P[k], r.O[n], dot_));
+  }
+  return fits;
+}
+
 // The support of an alignment: the sum of every station's support but the best seen one's (yaw needs two stations).
 int Solver::Score(const std::vector<int> &c) {
   if (c.size() < 2) return 0;

@@ -168,6 +168,7 @@ void Solver::Relevel(const X4 &x) {
   }
   x_ = anchor_ = x;
   has_x_ = has_anchor_ = true;
+  last_.can = false;
   has_acq_x_ = false;  // the acquisition candidate belongs to the stations before the level
 }
 

@@ -25,6 +25,7 @@ void Solver::Reset(const X4 &x) {
   resets_++;
   anchor_ = x; has_anchor_ = true;
   other_.clear();
+  last_.can = false;
   id_said_.clear();
   last_id_ = -1e18;  // a new alignment: its stations' rotor periods are checked at the next step
 }
@@ -163,6 +164,7 @@ void Solver::SightingsFrom(double t) {
 void Solver::StationsMoved(double t) {
   SightingsFrom(t);
   other_.clear();
+  last_.can = false;
 }
 
 static std::map<int, double> Raised(const std::map<int, double> &held, double up) {
@@ -194,59 +196,60 @@ void Solver::Move(double t, double yaw, V3 T) {
   held_h_ = Raised(held_h_, T.y);
 }
 
-void Solver::Keep(Other o) {
+void Solver::Jump(double t, double yaw, V3 T, bool moved) {
+  last_ = {true, moved, t, yaw, T, other_, other_t_, doubt_t_};
   std::vector<std::string> keys;
   std::vector<V3> S, Z;
   Stations(keys, S, Z);
-  const auto same = [&](const Other &k) { return Apart(k.x, o.x, S) < kOtherSame || Apart(k.x, x_, S) < kOtherSame; };
-  other_.erase(std::remove_if(other_.begin(), other_.end(), same), other_.end());
-  if (Apart(o.x, x_, S) < kOtherSame) return;
-  if (other_.size() >= kOthers) other_.erase(other_.begin());
-  other_.push_back(std::move(o));
-}
-
-void Solver::Carry(double t, double yaw, V3 T) {
-  Other before{x_, held_h_};
-  Move(t, yaw, T);
+  std::vector<Other> were = other_;
+  if (has_x_) were.insert(were.begin(), {x_, held_h_});
+  if (moved) Move(t, yaw, T);
   other_.clear();
-  if (has_x_) Keep(std::move(before));
+  const auto keep = [&](Other o) {
+    const auto same = [&](const Other &k) { return Apart(k.x, o.x, S) < kOtherSame; };
+    if (other_.size() < kOthers && !same({x_, {}}) && std::none_of(other_.begin(), other_.end(), same)) other_.push_back(std::move(o));
+  };
+  for (const Other &o : were) {
+    keep({Moved(o.x, yaw, T), Raised(o.h, T.y)});
+    keep(o);
+  }
   other_t_ = t;
+  if (!moved) doubt_t_ = t;
 }
 
 void Solver::Nudge(double t, double yaw, V3 T) {
+  last_ = {true, true, t, yaw, T, other_, other_t_, doubt_t_};
   Move(t, yaw, T);
-  for (Other &o : other_) o.x = Moved(o.x, yaw, T);
+  for (Other &o : other_) o = {Moved(o.x, yaw, T), Raised(o.h, T.y)};
 }
 
-void Solver::Uncarry(double t, double yaw, V3 T) {
-  Move(t, -yaw, Ry(-yaw) * T * -1);
-  if (has_x_) Keep({x_, held_h_});  // which drops the one from before the Carry
+bool Solver::TakeBack() {
+  if (!last_.can) return false;
+  if (last_.moved) Move(last_.t, -last_.yaw, Ry(-last_.yaw) * last_.T * -1);
+  other_ = last_.other;
+  other_t_ = last_.other_t;
+  doubt_t_ = last_.doubt_t;
+  last_.can = false;
+  return true;
 }
 
-void Solver::Doubt(double t, double yaw, V3 T, bool again) {
-  if (again) other_ = undoubted_;
-  else undoubted_ = other_;
-  if (has_x_) {
-    const std::vector<Other> were = other_;
-    for (const Other &o : were) Keep({Moved(o.x, yaw, T), Raised(o.h, T.y)});
-    Keep({Moved(x_, yaw, T), Raised(held_h_, T.y)});
-  }
-  other_t_ = doubt_t_ = t;
-}
-
-bool Solver::Proven(double t) {
+bool Solver::Proven(double t, double yaw, V3 T) {
   std::vector<std::string> keys;
-  std::vector<V3> S, Z;
+  std::vector<V3> S, Z, P, Zq, P0, Zq0;
   Stations(keys, S, Z);
   if (!has_x_ || S.empty()) return true;
-  Rays r = Bright(GetRays(std::max({t - kProofSpan, doubt_t_, since_})));
-  const size_t n0 = std::lower_bound(r.T.begin(), r.T.end(), t) - r.T.begin();  // those after it came before it was found
-  r.T.resize(n0); r.O.resize(n0); r.D.resize(n0); r.G.resize(n0); r.C.resize(n0); r.B.resize(n0); r.A.resize(n0);
-  std::vector<int> in, near;
-  Support(x_, S, Z, r, INLIER, in);
-  Support(x_, S, Z, r, GATE, near);
-  const int n = std::accumulate(in.begin(), in.end(), 0);
-  return n >= kProofMin && 2 * n > std::accumulate(near.begin(), near.end(), 0);
+  const Rays r = Bright(GetRays(std::max({t - kProofSpan, doubt_t_, since_})));
+  Predict(x_, S, Z, P, Zq);
+  Predict(Moved(x_, -yaw, Ry(-yaw) * T * -1), S, Z, P0, Zq0);
+  int knew = 0, slid = 0;
+  for (size_t n = 0; n < r.size() && r.T[n] < t; n++) {
+    int k;
+    double a, b;
+    Nearest(P, Zq, r.O[n], r.D[n], k, a);
+    Nearest(P0, Zq0, r.O[n], r.D[n], k, b);
+    if (std::min(a, b) < GATE) (a < b ? knew : slid)++;
+  }
+  return knew >= kProofMin && knew > 2 * slid;
 }
 
 bool Solver::Returns(double yaw, V3 T) const {
@@ -265,12 +268,14 @@ void Solver::PoseBreak(double t) {
   held_t_ = -1e18;
   for (Other &o : other_) o.h.clear();
   other_t_ = doubt_t_ = t;
+  last_.can = false;
 }
 
 void Solver::DropHeights() {
   held_h_.clear();
   held_t_ = -1e18;
   other_.clear();
+  last_.can = false;
 }
 
 // Called when the worn devices favour the current alignment over a candidate with more support. The candidate has the
@@ -418,20 +423,24 @@ StepStat Solver::Step(double /*now*/) {
   held_t_ = now;
   if (!other_.empty() && has_x_ && !S.empty()) {  // the sightings after the last jump choose the alignment
     Rays r = Thin(Bright(GetRays(std::max(other_t_, now - WIN))));
-    auto seen = [&](const X4 &x) {
-      std::vector<int> c;
-      Support(x, S, Z, r, INLIER, c);
-      return std::accumulate(c.begin(), c.end(), 0);
-    };
-    const int cur = seen(x_);
-    int most = -1;
+    const std::vector<char> mine = Fits(x_, S, Z, r);
+    int most = 0, less = 0;
     size_t at = 0;
-    for (size_t i = 0; i < other_.size(); i++)
-      if (int n = seen(other_[i].x); n > most) most = n, at = i;
-    if (most >= kOtherMin && most > kBeat * cur + kOtherMargin) {
+    for (size_t i = other_.size(); i-- > 0;) {
+      const std::vector<char> its = Fits(other_[i].x, S, Z, r);
+      int a = 0, b = 0;  // those that fit only the other one, and only this one
+      for (size_t n = 0; n < r.size(); n++) a += its[n] && !mine[n], b += mine[n] && !its[n];
+      if (a >= kOtherMin && a > kBeat * b + kOtherMargin) {
+        if (a - b >= most - less) most = a, less = b, at = i;
+      } else if (b >= kOtherMin && b > kBeat * a + kOtherMargin) {
+        other_.erase(other_.begin() + i);
+        if (at > i) at--;
+      }
+    }
+    if (most) {
       Other o = other_[at];
       emit_("align.jump_undone", {FNum("yaw_deg", o.x[0] * kDeg, 2), FNum("tx_m", o.x[1], 3), FNum("ty_m", o.x[2], 3),
-                                  FNum("tz_m", o.x[3], 3), FInt("support", most), FInt("carried_support", cur)});
+                                  FNum("tz_m", o.x[3], 3), FInt("support", most), FInt("carried_support", less)});
       std::vector<Other> left = other_;
       left[at] = {x_, held_h_};
       held_h_ = o.h;
@@ -439,10 +448,6 @@ StepStat Solver::Step(double /*now*/) {
       Reset(o.x);
       other_.swap(left);
       picks_++;
-    } else {
-      int fresh = 0;
-      for (auto &kv : st.last) fresh += kv.second > other_t_;
-      if ((cur >= kOtherMin && cur > kBeat * most + kOtherMargin) || (locked && fresh >= 2 && cur > most)) other_.clear();
     }
   }
   if (locked && sz.size() >= kDotMin && sz.size() >= 4u * big) {
