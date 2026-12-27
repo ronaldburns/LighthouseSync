@@ -87,6 +87,16 @@ class Solver {
   // The headset space moved by J = (Ry(yaw), T) at t: the rays and camera frames before t, the alignments held and the
   // held heights move with it.
   void Carry(double t, double yaw, V3 T);
+  // A jump by J at t that may only be the headset finding its place again: nothing moves. The alignment moved by J is kept
+  // beside it, and the sightings after t decide (Step).
+  void Doubt(double t, double yaw, V3 T);
+  void Uncarry(double t, double yaw, V3 T);  // takes back the last Carry
+  // Whether the sightings of the last kProofSpan s before t, since the last jump, lie at the stations: the headset knew its
+  // place, so a jump at t moved its space.
+  bool Proven(double t);
+  bool Returns(double yaw, V3 T) const;  // whether J leads back to an alignment from before the last jumps
+  int picks() const { return picks_; }  // times Step took another alignment kept from a jump
+  double jumped() const { return other_t_; }  // time of the last jump
   // The stations moved at t (a new station source epoch with a station kEpochMoved from its place): sightings before t
   // are not used.
   void StationsMoved(double t);
@@ -188,11 +198,15 @@ class Solver {
   double held_t_ = -1e18;  // time of the Step that last added to held_h_
   // The most held height of held, once held kHeightKeep s.
   static bool KeptHeight(const std::map<int, double> &held, double &h);
-  // The alignment and held heights before the last carried jump, until the carried fit has inliers after it.
-  bool has_unc_ = false;
-  X4 unc_x_{};
-  std::map<int, double> unc_h_;
-  double unc_t_ = 0;
+  // Other alignments that may be the right one since the last jump, with their held heights, until the fit has inliers after
+  // it.
+  struct Other { X4 x{}; std::map<int, double> h; };
+  std::vector<Other> other_;
+  double other_t_ = -1e18;
+  int picks_ = 0;
+  void Move(double t, double yaw, V3 T);
+  void Keep(Other o);
+  void SightingsFrom(double t);
 
   Rays GetRays(double t0);
   void Support(const X4 &x, const std::vector<V3> &S, const std::vector<V3> &Z, const Rays &r, double gate, std::vector<int> &cnt) const;

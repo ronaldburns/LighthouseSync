@@ -265,7 +265,13 @@ class EngineCore {
   void Retime(double old_e, double new_e);
   bool CarryJump(const PoseBreak &pb);
   void CarrySpace(double t, double yaw, V3 move, double dist_m);  // dist_m: how far the head's place moved
-  double shift_t_ = -1e18;  // s, the last PoseShift carried
+  bool CarryOrDoubt(double t, double yaw, V3 move, double dist_m);  // true: carried
+  void ShiftSpace(const PoseShift &s);
+  double shift_t_ = -1e18;  // s, the last PoseShift
+  PoseShift pulled_;        // the shifts since the first of a row of them, together
+  int pulls_ = 0;           // how many; the first one was carried if pull_carried_
+  bool pull_carried_ = false;
+  int picks_seen_ = 0;
   void DropBefore(double t);
   // raw: the stations as the source gives them (the frame follows these); placed_: as the solver gets them.
   void LevelStep(const std::map<std::string, std::pair<V3, M3>> &raw, double now);

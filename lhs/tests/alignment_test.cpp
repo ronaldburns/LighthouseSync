@@ -70,8 +70,8 @@ class Simulation {
   void Run(double seconds, F each) {
     for (const double end = now_ + seconds; now_ < end; now_ += 0.001) {
       if (now_ >= next_pose_) {
-        next_pose_ += 1 / 90.;
-        const Pose head = Seen(Wander(walk_->At(now_)));
+        next_pose_ += 1 / pose_rate_;
+        const Pose head = Seen(Pulled(Wander(walk_->At(now_))));
         sync_.OnHmdPose(now_, ToQuat(head.R), head.p);
         if (setup_.tracker) {
           const Pose real = walk_->At(now_);
@@ -92,7 +92,7 @@ class Simulation {
         for (int cam = shutter_.all_cameras ? 0 : 2; cam < 4; cam++) {
           const double found = shutter_.lag ? t + random_(0, shutter_.lag) : t;
           room::Picture picture(optics_, cam, head, random_);
-          if (looked_at) Fill(picture, head, t);
+          if (looked_at && !elsewhere_) Fill(picture, head, t);
           sync_.OnLine(now_ + shutter_.lag, looked_at ? picture.Line(number_, found).c_str() : picture.Skipped(number_, found).c_str());
         }
         number_++;
@@ -108,6 +108,19 @@ class Simulation {
   void WanderHeadset(double degrees, double meters) { wander_deg_ = degrees, wander_m_ = meters; }
   // the headset finds itself somewhere else all at once, turned by 6 degrees
   void JumpHeadset() { jump_ = {Ry(6 / kDeg) * jump_.R, Ry(6 / kDeg) * jump_.p + V3{.1, .03, -.05}}; }
+  void PosesAt(double rate) { pose_rate_ = rate; }
+  // its tracking slides away and is pulled back 2 cm, 30 times a second, as it did on a real one that was taken off
+  void PullHeadset(double seconds) { pull_from_ = now_, pull_to_ = now_ + seconds; }
+  // a walk to another room, with none of the base stations in sight, and so far off by the end of it
+  void Leave(double seconds, double degrees, V3 off) {
+    elsewhere_ = true;
+    for (int i = 1; i <= 100; i++) {
+      jump_ = {Ry(degrees * i / 100 / kDeg), off * (i / 100.)};
+      Run(seconds / 100, [](double, const Transform &) {});
+    }
+  }
+  void ComeBack() { elsewhere_ = false; }
+  void FindPlace() { jump_ = Pose(); }
 
   // the furthest the alignment puts a base station from where it is (m); -1 without an alignment
   double Off() {
@@ -131,6 +144,11 @@ class Simulation {
   M3 Tilt() const { return room::Rx(setup_.tilt / kDeg); }
   V3 ToLighthouse(V3 p) const { return Tilt() * room::Space()(p); }
   Pose Seen(const Pose &p) const { return {jump_.R * p.R, jump_.R * p.p + jump_.p}; }  // by the headset's own tracking
+
+  Pose Pulled(const Pose &p) const {
+    if (now_ < pull_from_ || now_ >= pull_to_) return p;
+    return {p.R, p.p + V3{0, 0, .66} * std::fmod(now_ - pull_from_, 1 / 30.)};
+  }
 
   Pose Wander(const Pose &p) const {
     if (!wander_deg_) return p;
@@ -173,7 +191,9 @@ class Simulation {
   room::Raw raw_;
   Pose jump_;
   double wander_deg_ = 0, wander_m_ = 0;
-  bool ready_ = false;
+  bool ready_ = false, elsewhere_ = false;
+  double pull_from_ = 0, pull_to_ = 0;
+  double pose_rate_ = 90;
   double now_ = kStart, next_pose_ = kStart, next_tick_ = kStart, next_frame_ = kStart + 1;
   unsigned number_ = 0;
 };
@@ -259,6 +279,54 @@ void StaysLevel(unsigned seed) {
   Check(worst - least < 0.2, "through 8 jumps, the room tips by %.2f degrees (%.2f off level at most)", worst - least, worst);
 }
 
+const Setup kHome{"", 0, kUneven, 0, 1 / 30., 0.001, false, true, true};
+
+// Somebody takes the headset off to wipe its lenses. It hasn't gone anywhere, even if its tracking says so for a moment
+void TakenOff(unsigned seed) {
+  Simulation room(kHome, seed);
+  if (!room.ready()) return;
+  room.PosesAt(500);
+  room.Run(60, [](double, const Transform &) {});
+  Check(room.Off() >= 0 && room.Off() < 0.05, "aligned (%.1f cm off)", room.Off() * 100);
+  double worst = 0;
+  for (int i = 0; i < 3; i++) {
+    room.PullHeadset(.8);
+    room.Run(20, [&](double, const Transform &) { worst = std::max(worst, room.Off()); });
+  }
+  Check(worst < 0.05, "taken off three times: %.1f cm off at most", worst * 100);
+}
+
+// The headset's tracking gets worse in another room, and finds its place when it's back
+void OtherRoom(unsigned seed) {
+  Simulation room(kHome, seed);
+  if (!room.ready()) return;
+  room.Run(60, [](double, const Transform &) {});
+  Check(room.Off() >= 0 && room.Off() < 0.05, "aligned (%.1f cm off)", room.Off() * 100);
+  room.Leave(30, 3, {.2, .05, -.25});
+  room.FindPlace();
+  room.ComeBack();
+  double worst = 0;
+  room.Run(30, [&](double, const Transform &) { worst = std::max(worst, room.Off()); });
+  Check(worst < 0.05, "back in the room: %.1f cm off at most", worst * 100);
+}
+
+// ...or its space is another one from then on
+void NewSpace(unsigned seed) {
+  Simulation room(kHome, seed);
+  if (!room.ready()) return;
+  room.Run(60, [](double, const Transform &) {});
+  room.Leave(20, 0, {});
+  for (int i = 0; i < 4; i++) room.JumpHeadset();
+  room.ComeBack();
+  double right = -1, now = 0;
+  room.Run(40, [&](double t, const Transform &) {
+    now = t;
+    if (room.Off() > 0.05) right = -1;
+    else if (right < 0) right = t;
+  });
+  Check(right >= 0 && right < now - 25, "back in the room, with its space moved: right after %.1f s", right - now + 40);
+}
+
 }  // namespace
 
 std::vector<test::Case> test::AlignmentTests() {
@@ -269,5 +337,10 @@ std::vector<test::Case> test::AlignmentTests() {
   for (int seed : kTiedSeeds) cases.push_back({"alignment/tied-" + std::to_string(seed), [seed] { NeverWrong(kTied, seed); }});
   for (int seed : kSharedSeeds) cases.push_back({"alignment/shared-" + std::to_string(seed), [seed] { NeverWrong(kShared, seed); }});
   for (int seed = 1; seed <= 6; seed++) cases.push_back({"level/after-jumps-" + std::to_string(seed), [seed] { StaysLevel(seed); }});
+  for (int seed = 1; seed <= 6; seed++) {
+    cases.push_back({"comeback/taken-off-" + std::to_string(seed), [seed] { TakenOff(seed); }});
+    cases.push_back({"comeback/other-room-" + std::to_string(seed), [seed] { OtherRoom(seed); }});
+    cases.push_back({"comeback/new-space-" + std::to_string(seed), [seed] { NewSpace(seed); }});
+  }
   return cases;
 }

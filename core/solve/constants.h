@@ -108,6 +108,14 @@ constexpr double kHeightBin = 0.05;    // m
 constexpr double kHeightTol = 0.2;     // m
 // A candidate within kReturnNear (largest station displacement) of the alignment before a carried jump returns to it.
 constexpr double kReturnNear = 0.3;    // m
+// A jump of the headset's tracking: what it saw before says whether its space moved (Solver::Proven), and what it sees after
+// it, one sighting per cell, decides between the alignments that are left.
+constexpr double kProofSpan = 8.0;     // s
+constexpr int kProofMin = 5;           // sightings
+constexpr int kOtherMin = 4;           // sightings
+constexpr int kOtherMargin = 3;        // sightings
+constexpr size_t kOthers = 6;
+constexpr double kOtherSame = 0.05;    // m
 constexpr double kHeightKeep = 120.0;  // s
 
 // Realign: candidates within kRefuseNear (largest station displacement) of the dropped alignment are refused for

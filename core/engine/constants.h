@@ -115,6 +115,9 @@ constexpr double kLevelSd = 0.15;      // deg
 // A head pose break over a gap shorter than kBrkJumpGap is a jump: the sightings, the alignment and the held heights
 // move with the headset space.
 constexpr double kBrkJumpGap = 0.2;  // s
+// Several small steps of the headset space, each this soon after the last: its tracking is pulled back and forth, as when
+// the headset is taken off, and its space stays.
+constexpr double kShiftAlone = 0.5;  // s
 constexpr double kJumpVelSpan = 0.02;  // s. The pose before a jump moves on by its motion over this span before it.
 
 // Status.

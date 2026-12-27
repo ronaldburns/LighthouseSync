@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <numeric>
 #include <unordered_map>
 
 #include "core/math/linalg.h"
@@ -23,7 +24,7 @@ void Solver::Reset(const X4 &x) {
   x_ = x; has_x_ = true;
   resets_++;
   anchor_ = x; has_anchor_ = true;
-  has_unc_ = false;
+  other_.clear();
   id_said_.clear();
   last_id_ = -1e18;  // a new alignment: its stations' rotor periods are checked at the next step
 }
@@ -34,7 +35,7 @@ void Solver::Clear() {
   frames_.clear();
   has_x_ = has_anchor_ = has_acq_x_ = false;
   x_ = anchor_ = acq_x_ = X4{};
-  since_ = brk_ = last_acq_ = seen_ = last_id_ = last_layout_ = -1e18;
+  since_ = brk_ = last_acq_ = seen_ = last_id_ = last_layout_ = other_t_ = -1e18;
   id_said_.clear();
   stat_ = StepStat();
   has_stat_ = false;
@@ -152,19 +153,31 @@ bool Solver::KeptHeight(const std::map<int, double> &held, double &h) {
   return best >= kHeightKeep;
 }
 
-// The stations moved at t: sightings before it are not used, the next step runs an acquisition.
-void Solver::StationsMoved(double t) {
+// Sightings before t are not used, the next step runs an acquisition.
+void Solver::SightingsFrom(double t) {
   brk_ = since_ = std::max(since_, t);
   last_acq_ = -1e18;
   has_acq_x_ = false;
 }
 
-void Solver::Carry(double t, double yaw, V3 T) {
+void Solver::StationsMoved(double t) {
+  SightingsFrom(t);
+  other_.clear();
+}
+
+static X4 Moved(const X4 &x, double yaw, V3 T) {
+  V3 t = Ry(yaw) * V3{x[1], x[2], x[3]} + T;
+  return X4{x[0] + yaw, t.x, t.y, t.z};
+}
+
+static std::map<int, double> Raised(const std::map<int, double> &held, double up) {
+  std::map<int, double> h;
+  for (auto &kv : held) h[kv.first + (int)std::lround(up / kHeightBin)] = kv.second;
+  return h;
+}
+
+void Solver::Move(double t, double yaw, V3 T) {
   M3 J = Ry(yaw);
-  auto mv = [&](X4 &x) {
-    V3 tt = J * V3{x[1], x[2], x[3]} + T;
-    x = X4{x[0] + yaw, tt.x, tt.y, tt.z};
-  };
   {
     std::lock_guard<std::mutex> g(m_);
     for (size_t i = 0; i < rt_.size(); i++)
@@ -178,34 +191,73 @@ void Solver::Carry(double t, double yaw, V3 T) {
         f.R = J * f.R;
       }
   }
-  if (has_x_) {
-    has_unc_ = true;
-    unc_x_ = x_;
-    unc_h_ = held_h_;
-    unc_t_ = t;
-    mv(x_);
-  }
-  if (has_anchor_) mv(anchor_);
-  if (has_acq_x_) mv(acq_x_);
-  if (has_shown_) mv(shown_);
-  mv(refused_x_);
-  int d = (int)std::lround(T.y / kHeightBin);
-  if (d) {
-    std::map<int, double> h;
-    for (auto &kv : held_h_) h[kv.first + d] = kv.second;
-    held_h_.swap(h);
-  }
+  if (has_x_) x_ = Moved(x_, yaw, T);
+  if (has_anchor_) anchor_ = Moved(anchor_, yaw, T);
+  if (has_acq_x_) acq_x_ = Moved(acq_x_, yaw, T);
+  if (has_shown_) shown_ = Moved(shown_, yaw, T);
+  refused_x_ = Moved(refused_x_, yaw, T);
+  held_h_ = Raised(held_h_, T.y);
+}
+
+void Solver::Keep(Other o) {
+  std::vector<std::string> keys;
+  std::vector<V3> S, Z;
+  Stations(keys, S, Z);
+  other_.erase(std::remove_if(other_.begin(), other_.end(), [&](const Other &k) { return Apart(k.x, o.x, S) < kOtherSame; }),
+               other_.end());
+  if (other_.size() >= kOthers) other_.erase(other_.begin());
+  other_.push_back(std::move(o));
+}
+
+void Solver::Carry(double t, double yaw, V3 T) {
+  if (has_x_) Keep({x_, held_h_});
+  Move(t, yaw, T);
+  other_t_ = t;
+}
+
+void Solver::Uncarry(double t, double yaw, V3 T) {
+  Move(t, -yaw, Ry(-yaw) * T * -1);
+  if (!other_.empty()) other_.pop_back();
+}
+
+void Solver::Doubt(double t, double yaw, V3 T) {
+  if (has_x_) Keep({Moved(x_, yaw, T), Raised(held_h_, T.y)});
+  other_t_ = t;
+}
+
+bool Solver::Proven(double t) {
+  std::vector<std::string> keys;
+  std::vector<V3> S, Z;
+  Stations(keys, S, Z);
+  if (!has_x_ || S.empty()) return true;
+  Rays r = Bright(GetRays(std::max({t - kProofSpan, other_t_, since_})));
+  std::vector<int> in, near;
+  Support(x_, S, Z, r, INLIER, in);
+  Support(x_, S, Z, r, GATE, near);
+  const int n = std::accumulate(in.begin(), in.end(), 0);
+  return n >= kProofMin && 2 * n > std::accumulate(near.begin(), near.end(), 0);
+}
+
+bool Solver::Returns(double yaw, V3 T) const {
+  std::vector<std::string> keys;
+  std::vector<V3> S, Z;
+  Stations(keys, S, Z);
+  const X4 x = Moved(x_, yaw, T);
+  return has_x_ && std::any_of(other_.begin(), other_.end(), [&](const Other &o) { return Apart(o.x, x, S) < kReturnNear; });
 }
 
 void Solver::PoseBreak(double t) {
-  StationsMoved(t);
-  DropHeights();  // how far the headset space moved up is unknown
+  SightingsFrom(t);
+  held_h_.clear();  // how far the headset space moved up is unknown
+  held_t_ = -1e18;
+  for (Other &o : other_) o.h.clear();
+  other_t_ = t;
 }
 
 void Solver::DropHeights() {
   held_h_.clear();
   held_t_ = -1e18;
-  has_unc_ = false;
+  other_.clear();
 }
 
 // Called when the worn devices favour the current alignment over a candidate with more support. The candidate has the
@@ -236,7 +288,8 @@ void Solver::Regain(double now, int cur, int sa) {
 // About 1 Hz. The solver's clock is the time of the newest sighting; without new sightings nothing ages out or is
 // refitted.
 void Solver::Forget() {
-  has_x_ = has_anchor_ = has_acq_x_ = has_unc_ = false;
+  has_x_ = has_anchor_ = has_acq_x_ = false;
+  other_.clear();
   x_ = anchor_ = acq_x_ = X4{};
   last_acq_ = seen_ = -1e18;
   has_stat_ = false;
@@ -350,24 +403,31 @@ StepStat Solver::Step(double /*now*/) {
     if (dt > 0) held_h_[(int)std::lround(x_[2] / kHeightBin)] += dt;
   }
   held_t_ = now;
-  if (has_unc_ && locked) {
-    int fresh = 0;
-    for (auto &kv : st.last) fresh += kv.second > unc_t_;
-    if (fresh >= 2) has_unc_ = false;
-  }
-  if (has_unc_ && has_x_ && !S.empty()) {  // the sightings after the jump against the alignment before it
-    Rays r = GetRays(std::max(unc_t_, now - WIN));
-    std::vector<int> cu, cc;
-    Support(unc_x_, S, Z, r, INLIER, cu);
-    Support(x_, S, Z, r, INLIER, cc);
-    int su = Score(cu), sc = Score(cc);
-    if (su >= kLockScore && su > kBeat * sc + kBeatMargin) {
-      emit_("align.jump_undone", {FNum("yaw_deg", unc_x_[0] * kDeg, 2), FNum("tx_m", unc_x_[1], 3),
-                                  FNum("ty_m", unc_x_[2], 3), FNum("tz_m", unc_x_[3], 3), FInt("support", su),
-                                  FInt("carried_support", sc)});
-      held_h_ = unc_h_;
-      brk_ = since_ = std::max(since_, unc_t_);
-      Reset(unc_x_);
+  if (!other_.empty() && has_x_ && !S.empty()) {  // the sightings after the last jump choose the alignment
+    Rays r = Thin(Bright(GetRays(std::max(other_t_, now - WIN))));
+    auto seen = [&](const X4 &x) {
+      std::vector<int> c;
+      Support(x, S, Z, r, INLIER, c);
+      return std::accumulate(c.begin(), c.end(), 0);
+    };
+    const int cur = seen(x_);
+    int most = -1;
+    size_t at = 0;
+    for (size_t i = 0; i < other_.size(); i++)
+      if (int n = seen(other_[i].x); n > most) most = n, at = i;
+    if (most >= kOtherMin && most > kBeat * cur + kOtherMargin) {
+      Other o = other_[at];
+      emit_("align.jump_undone", {FNum("yaw_deg", o.x[0] * kDeg, 2), FNum("tx_m", o.x[1], 3), FNum("ty_m", o.x[2], 3),
+                                  FNum("tz_m", o.x[3], 3), FInt("support", most), FInt("carried_support", cur)});
+      std::vector<Other> left = other_;
+      left[at] = {x_, held_h_};
+      held_h_ = o.h;
+      brk_ = since_ = std::max(since_, other_t_);
+      Reset(o.x);
+      other_.swap(left);
+      picks_++;
+    } else if (cur >= kOtherMin && cur > kBeat * most + kOtherMargin) {
+      other_.clear();
     }
   }
   if (locked && sz.size() >= kDotMin && sz.size() >= 4u * big) {
@@ -413,7 +473,8 @@ StepStat Solver::Step(double /*now*/) {
       double dn = NAN, dc = NAN;
       std::string how;
       // A candidate at the alignment before the last carried jump: the headset space moved back.
-      bool ret = has_unc_ && Apart(xa, unc_x_, S) < kReturnNear;
+      const auto was = std::find_if(other_.begin(), other_.end(), [&](const Other &o) { return Apart(xa, o.x, S) < kReturnNear; });
+      const bool ret = was != other_.end();
       bool far = has_x_ && !acq_forced_ && !ret && Apart(xa, x_, S) > kFar;
       double ma = NAN, mc = NAN;
       int fav = far ? BodyFavours(xa, x_, dn, dc, how, &ma, &mc) : 0;
@@ -422,7 +483,7 @@ StepStat Solver::Step(double /*now*/) {
       // The kept height first: a candidate off the kept height takes over only with the worn devices for it; with a
       // current fit off the kept height, a candidate at it takes over on support.
       double hk = 0;
-      bool kept = KeptHeight(ret ? unc_h_ : held_h_, hk);
+      bool kept = KeptHeight(ret ? was->h : held_h_, hk);
       bool off_a = kept && std::fabs(xa[2] - hk) > kHeightTol, off_c = kept && has_x_ && std::fabs(x_[2] - hk) > kHeightTol;
       bool back = off_c && !off_a;
       bool wins = back ? (sa >= k * ACQ || tight >= k * TIGHT_N) && sa > kBeat * cur + kBeatMargin
@@ -464,7 +525,7 @@ StepStat Solver::Step(double /*now*/) {
                              FBool("by_mirror", acq_forced_), FBool("kept_height", back), FBool("before_jump", ret)};
         if (cur_lamp) f.push_back(FStr("current_on_lamp", lamp_c));
         emit_("align.acquired", f);
-        if (ret) held_h_ = unc_h_;
+        if (ret) held_h_ = was->h;
         Reset(xa);
         since_ = brk_;
       }
