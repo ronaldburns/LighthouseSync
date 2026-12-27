@@ -956,6 +956,11 @@ void EngineCore::DropBefore(double t) {
   timing_.DropBefore(t + pose_delay_);
 }
 
+void EngineCore::DropPending() {
+  if (drop_t_ > 0) DropBefore(drop_t_);
+  drop_t_ = -1e18;
+}
+
 void EngineCore::MoveApplied(double yaw, V3 move) {
   if (have_applied_) applied_ = Moved(applied_, yaw, move);
 }
@@ -971,7 +976,7 @@ bool EngineCore::CarryOrDoubt(double t, double yaw, V3 move, double dist_m) {
   const bool moved = solver_.Proven(t, yaw, move) || solver_.Returns(yaw, move);
   solver_.Jump(t, yaw, move, moved);
   if (moved) {
-    if (drop_t_ > 0) DropBefore(drop_t_);
+    DropPending();
     drop_t_ = t;
     MoveApplied(yaw, move);
   }
@@ -1055,10 +1060,7 @@ Transform EngineCore::TickStep(double now) {
     PoseBreak pb = poses_.last_break();
     if (pb.gap_s < kBrkJumpGap && CarryJump(pb)) brk_seen_ = b;
   }
-  if (drop_t_ > 0 && now - drop_t_ > kShiftAlone) {
-    DropBefore(drop_t_);
-    drop_t_ = -1e18;
-  }
+  if (now - drop_t_ > kShiftAlone) DropPending();
   if (now - last_step_ < kStepEvery && StationsJumped()) {  // the frame at once, which is quick; the rest at the next step
     {
       std::lock_guard<std::mutex> g(raw_m_);
@@ -1355,6 +1357,7 @@ Transform EngineCore::TickStep(double now) {
         e = std::max(kPoseDelayMin, std::min(kPoseDelayMax, e));
         pose_delay_ = e;
         if (std::fabs(e - cur) > 1e-4) {
+          DropPending();  // Retime would put them back in the space before the jump
           std::lock_guard<std::mutex> g(net_);
           Retime(cur, e);
         }

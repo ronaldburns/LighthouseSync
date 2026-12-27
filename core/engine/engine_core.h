@@ -275,6 +275,7 @@ class EngineCore {
   double drop_t_ = -1e18;  // s, a jump that moved the space: DropBefore, once it isn't taken back
   int picks_seen_ = 0;
   void DropBefore(double t);
+  void DropPending();
   // raw: the stations as the source gives them (the frame follows these); placed_: as the solver gets them.
   void LevelStep(const std::map<std::string, std::pair<V3, M3>> &raw, double now);
   void LayoutStep(const std::map<std::string, std::pair<V3, M3>> &raw, double now);
