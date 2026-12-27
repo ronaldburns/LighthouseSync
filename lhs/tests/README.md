@@ -23,12 +23,15 @@ it, what its cameras see, and a stand-in for SteamVR.
 | --- | --- |
 | `alignment/` | The alignment in 77 simulated rooms with lamps, reflections and controllers, and with each kind of headset. It must never be wrong, must be there within a minute, and must stay |
 | `level/` | The room must not tip when the headset's own tracking jumps |
+| `comeback/` | The headset is taken off, its cameras are covered, it walks to another room and comes back, or its space really moves: trackers must be right again within seconds, and mostly at once |
+| `mixed/` | 24 of those one after the other, picked at random, with four base stations and with two |
 | `driver/` | The driver with SteamVR's lighthouse driver and with OpenHouse, with 2.0 and mixed base stations: what it tells the dashboard about each light spot, and that OpenHouse's room is only used once it's settled |
 | `headsets/` | Every headset's name, however it's spelled, and its calibration: where its cameras are, where they look, and through which lens |
 | `reader/` | The program that finds bright spots on a Quest or a Pico 4, on made-up pictures: that it finds each one, tells long exposures from short ones, finds the cameras' memory, and is started again when one camera is stuck |
 | `installer/` | The Steam Frame's installer app: what it says, what it runs, and that it runs nothing that doesn't match its checksum. And its updates, on a made-up headset, starting from 1.28.6's own updater |
 | `poses/` | The whole driver as SteamVR loads it, in real time: where a tracker ends up when SteamVR turns its space or the headset jumps, far or a little, and that a headset tracked by base stations is left alone |
 | `recording/` | A session is recorded, then replayed, and gives the right alignment. And what 1.28 had learned about a headset is taken over |
+| `tracking-view/` | The room in 3D: that things are drawn where they are and the nearer one in front, that everything is in the picture, what the pointer and the wheel do, and SteamVR's 3D models: loading them, thinning them out, and doing without |
 | `devices/` | What OpenHouse says about its dongles and trackers, and which USB devices are lighthouse dongles |
 
 A **limit** in the output is something that's known not to work yet. It's shown each time and doesn't count as a failure.

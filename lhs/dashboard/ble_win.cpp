@@ -71,6 +71,9 @@ int g_state = 0;
 bool g_scanning = false, g_stop = false;
 int g_all_cmd = -1;      // Power(""): stations found before g_all_until get it too
 double g_all_until = 0;
+double g_until = 0;      // Listen
+double g_since = 0;      // when it began to listen
+int g_round = 0;         // counts the watchers: an old one may say it stopped after the next one began
 std::thread g_thread;
 std::atomic<bool> g_exited{false};
 
@@ -182,6 +185,7 @@ void OnAdvert(const BluetoothLEAdvertisementReceivedEventArgs &e) {
   double now = Now();
   auto [it, fresh] = g_st.try_emplace(addr);
   Station &s = it->second;
+  const bool again = s.seen < g_since;
   s.name = name;
   s.addr = addr;
   s.rssi = e.RawSignalStrengthInDBm();
@@ -189,8 +193,14 @@ void OnAdvert(const BluetoothLEAdvertisementReceivedEventArgs &e) {
   if (fresh) {
     s.read_at = now;
     if (g_all_cmd >= 0 && now < g_all_until) s.want = g_all_cmd;
-    g_cv.notify_all();
   }
+  if (again) g_cv.notify_all();
+}
+
+bool Needed(double now) {  // whether to listen
+  bool any = now < g_until || (g_all_cmd >= 0 && now < g_all_until);
+  for (auto &kv : g_st) any |= kv.second.want >= 0;
+  return any;
 }
 
 void Worker() {
@@ -200,24 +210,37 @@ void Worker() {
   std::unique_lock lk(g_mu);
   while (!g_stop) {
     double now = Now();
-    if ((g_state != 1 || !g_scanning) && now - adapter_at > 15) {  // no adapter, radio off, or the watcher stopped
+    const bool needed = Needed(now);
+    if (!needed && g_scanning) {
+      lk.unlock();
+      try {
+        watcher.Stop();
+      } catch (...) {
+      }
+      watcher = nullptr;
+      lk.lock();
+      g_round++;
+      g_scanning = false;
+      adapter_at = -1e9;  // when it's needed again, at once
+      continue;
+    }
+    if ((g_state != 1 || (needed && !g_scanning)) && now - adapter_at > 15) {  // no adapter, radio off, or the watcher stopped
       adapter_at = now;
+      const int round = ++g_round;
       lk.unlock();
       int st = AdapterState();
       bool start = false;
-      if (st == 1) {
+      if (st == 1 && needed) {
         try {
-          if (!watcher || watcher.Status() == BluetoothLEAdvertisementWatcherStatus::Aborted) {
-            watcher = BluetoothLEAdvertisementWatcher();
-            watcher.ScanningMode(BluetoothLEScanningMode::Active);  // the name comes in the scan response
-            watcher.Received([](const BluetoothLEAdvertisementWatcher &, const BluetoothLEAdvertisementReceivedEventArgs &e) {
-              OnAdvert(e);
-            });
-            watcher.Stopped([](const BluetoothLEAdvertisementWatcher &, const BluetoothLEAdvertisementWatcherStoppedEventArgs &) {
-              std::lock_guard g(g_mu);
-              g_scanning = false;
-            });
-          }
+          watcher = BluetoothLEAdvertisementWatcher();
+          watcher.ScanningMode(BluetoothLEScanningMode::Active);  // the name comes in the scan response
+          watcher.Received([](const BluetoothLEAdvertisementWatcher &, const BluetoothLEAdvertisementReceivedEventArgs &e) {
+            OnAdvert(e);
+          });
+          watcher.Stopped([round](const BluetoothLEAdvertisementWatcher &, const BluetoothLEAdvertisementWatcherStoppedEventArgs &) {
+            std::lock_guard g(g_mu);
+            if (round == g_round) g_scanning = false;
+          });
           watcher.Start();
           start = true;
         } catch (...) {
@@ -227,17 +250,20 @@ void Worker() {
       lk.lock();
       g_state = st;
       g_scanning = start;
+      if (start) g_since = now;
+      else if (st == 1) adapter_at = -1e9;
       continue;
     }
     Station *job = nullptr;
     for (auto &kv : g_st) {
       Station &s = kv.second;
-      if (!s.busy && (s.want >= 0 || (s.read_at > 0 && now >= s.read_at))) {
+      const bool here = s.seen >= g_since || now - g_since > 8;  // Windows may only find one that was heard lately
+      if (!s.busy && here && (s.want >= 0 || (s.read_at > 0 && now >= s.read_at))) {
         job = &s;
         break;
       }
     }
-    if (!job || g_state != 1) {
+    if (!job || g_state != 1 || !g_scanning) {
       g_cv.wait_for(lk, std::chrono::milliseconds(500));
       continue;
     }
@@ -305,6 +331,13 @@ void Stop() {
   else g_thread.detach();
 }
 
+void Listen(double seconds) {
+  std::lock_guard lk(g_mu);
+  const double now = Now();
+  if (now >= g_until) g_cv.notify_all();
+  g_until = std::max(g_until, now + seconds);
+}
+
 void Scan() {
   std::lock_guard lk(g_mu);
   for (auto it = g_st.begin(); it != g_st.end();) it = it->second.busy ? std::next(it) : g_st.erase(it);
@@ -345,7 +378,7 @@ void Fill(int &state, bool &scanning, std::vector<StationPower> &out) {
 
 void PowerAllAndWait(int cmd, const std::vector<std::string> &known, double timeout_s) {
   Power("", cmd);
-  double end = Now() + timeout_s;
+  const double start = Now(), end = start + timeout_s;
   std::unique_lock lk(g_mu);
   while (Now() < end) {
     if (g_state < 0) return;  // no Bluetooth: nothing to wait for
@@ -355,7 +388,7 @@ void PowerAllAndWait(int cmd, const std::vector<std::string> &known, double time
     for (const std::string &k : known) {
       bool found = false;
       for (auto &kv : g_st) found |= kv.second.name == k;
-      if (!found) done = false;
+      if (!found && Now() - start < 8) done = false;  // one that isn't heard by then has no power
     }
     if (done) return;
     g_cv.wait_for(lk, std::chrono::milliseconds(200));

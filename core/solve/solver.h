@@ -84,9 +84,20 @@ class Solver {
   void PoseBreak(double t);
   // Forgets the kept height. For a change of the stations' heights.
   void DropHeights();
-  // The headset space moved by J = (Ry(yaw), T) at t: the rays and camera frames before t, the alignments held and the
-  // held heights move with it.
-  void Carry(double t, double yaw, V3 T);
+  // The headset's tracking jumped by J = (Ry(yaw), T) at t: its space moved, or it found its place again and the alignment
+  // was right all along. moved: the one that's likelier. The other one, and both for every alignment that was in question
+  // before, are kept, and the sightings after t decide (Step).
+  void Jump(double t, double yaw, V3 T, bool moved);
+  void Carry(double t, double yaw, V3 T) { Jump(t, yaw, T, true); }
+  // The same for a jump too small to matter: everything goes along.
+  void Nudge(double t, double yaw, V3 T);
+  bool TakeBack();  // takes back the last Jump or Nudge; false if the alignment is another one since
+  // Whether the headset knew its place before a jump by J at t, so its space moved: whether the sightings of the last
+  // kProofSpan s before it are nearer to the stations than they'd be if it had slid away by then and J took it back.
+  bool Proven(double t, double yaw, V3 T);
+  bool Returns(double yaw, V3 T) const;  // whether J leads back to an alignment from before the last jumps
+  int picks() const { return picks_; }  // times Step took another alignment kept from a jump
+  double jumped() const { return other_t_; }  // time of the last jump
   // The stations moved at t (a new station source epoch with a station kEpochMoved from its place): sightings before t
   // are not used.
   void StationsMoved(double t);
@@ -188,14 +199,25 @@ class Solver {
   double held_t_ = -1e18;  // time of the Step that last added to held_h_
   // The most held height of held, once held kHeightKeep s.
   static bool KeptHeight(const std::map<int, double> &held, double &h);
-  // The alignment and held heights before the last carried jump, until the carried fit has inliers after it.
-  bool has_unc_ = false;
-  X4 unc_x_{};
-  std::map<int, double> unc_h_;
-  double unc_t_ = 0;
+  // Other alignments that may be the right one since the last jump, with their held heights, the likelier ones first.
+  struct Other { X4 x{}; std::map<int, double> h; };
+  std::vector<Other> other_;
+  double other_t_ = -1e18;  // the last jump
+  struct Last {
+    bool can = false, moved = false;
+    double t = 0, yaw = 0;
+    V3 T;
+    std::vector<Other> other;
+    double other_t = 0;
+  } last_;  // the last Jump or Nudge and what was before it, for TakeBack
+  int picks_ = 0;
+  // The headset space moved by J: the rays and camera frames before t, the alignments held and the held heights go along.
+  void Move(double t, double yaw, V3 T);
+  void SightingsFrom(double t);
 
   Rays GetRays(double t0);
   void Support(const X4 &x, const std::vector<V3> &S, const std::vector<V3> &Z, const Rays &r, double gate, std::vector<int> &cnt) const;
+  std::vector<char> Fits(const X4 &x, const std::vector<V3> &S, const std::vector<V3> &Z, const Rays &r) const;  // the inliers
   static int Score(const std::vector<int> &c);
   static void Cells(const Rays &r, const std::vector<char> &use, std::vector<int> &cnt);
   // pivot: also fits a tilt of the stations about it (6 DOF, FitR::tilt); with axis (horizontal unit vector), only

@@ -1,20 +1,17 @@
 // QuestLHSync.exe: LighthouseSync's dashboard, a desktop window and a SteamVR dashboard page. The driver starts it
 // each session by upstream's file name and it exits with SteamVR; started by hand while SteamVR isn't running it's a
 // plain window (updates, base stations) that closes like any other.
-// The pages are ui.cpp's, drawn by Dear ImGui into pixels on the CPU (swr.cpp): one ImGui context for the window and one
-// for the SteamVR page, sharing the fonts. The Steam Frame's panel draws its own page; panel_link.h only hears its
-// updater.
-//   QuestLHSync.exe --preview <dir> [locked|acquiring|searching|stale|copied|headset|openhouse] [width height scale]   sample pages
+// The pages are ui.cpp's, drawn by Dear ImGui and the graphics card (gpu.h): one ImGui context for the window and one for
+// the SteamVR page, sharing the fonts. The Steam Frame's panel draws its own page; panel_link.h only hears its updater.
+//   QuestLHSync.exe --preview <dir> [locked|acquiring|searching|stale|copied|headset|openhouse|crowd|plain] [width height scale]   sample pages
 //   QuestLHSync.exe --icon <file.png> [size]                     the icon (lhs/make_icon.py makes lhs/icon.ico)
 //   QuestLHSync.exe --selftest <file.txt>     checks what it can without showing anything or touching SteamVR
 #include <windows.h>
 #include <windowsx.h>
-#include <d3d11.h>
 #include <dwmapi.h>
-#include <dxgi.h>
 #include <shellapi.h>
 #include <tlhelp32.h>
-#undef small  // rpcndr.h (via d3d11.h): "#define small char"
+#undef small  // rpcndr.h (via windows.h): "#define small char"
 
 #include <algorithm>
 #include <cfloat>
@@ -32,12 +29,14 @@
 
 #include "../common/json.h"
 #include "ble.h"
+#include "gpu.h"
 #include "icon.h"
 #include "imgui.h"
 #include "openhouse_link.h"
 #include "usb_dongles.h"
 #include "panel_link.h"
 #include "preview.h"
+#include "steamvr_models.h"
 #include "swr.h"
 #include "theme.h"
 #include "ui.h"
@@ -78,12 +77,15 @@ std::string Utf8(const std::wstring &w) {
 }
 
 bool ServerUp() {  // vrserver.exe is running
+  static HANDLE server = nullptr;  // looking for it takes 10 ms, so once it's found this tells when it ends
+  if (server && WaitForSingleObject(server, 0) == WAIT_TIMEOUT) return true;
+  if (server) CloseHandle(server), server = nullptr;
   HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
   if (snap == INVALID_HANDLE_VALUE) return true;
   PROCESSENTRY32W pe{sizeof pe};
   bool up = false;
   for (BOOL ok = Process32FirstW(snap, &pe); ok && !up; ok = Process32NextW(snap, &pe))
-    up = !_wcsicmp(pe.szExeFile, L"vrserver.exe");
+    if (!_wcsicmp(pe.szExeFile, L"vrserver.exe")) up = true, server = OpenProcess(SYNCHRONIZE, FALSE, pe.th32ProcessID);
   CloseHandle(snap);
   return up;
 }
@@ -319,11 +321,9 @@ ImGuiKey KeyOf(WPARAM vk) {
 
 struct VrPage {
   vr::VROverlayHandle_t main = vr::k_ulOverlayHandleInvalid, thumb = vr::k_ulOverlayHandleInvalid;
-  // the page goes up as a D3D11 texture, two of them in turn: SetOverlayRaw makes a new texture on every call and
-  // the page blinks while SteamVR swaps it in
-  ID3D11Device *dev = nullptr;
-  ID3D11DeviceContext *ctx = nullptr;
-  ID3D11Texture2D *tex[2] = {};
+  // two of them in turn, so that SteamVR never shows one that's being drawn
+  Com<ID3D11Texture2D> tex[2];
+  Com<ID3D11RenderTargetView> to[2];
   int flip = 0;
 
   bool Start(swr::Image &icon) {
@@ -336,45 +336,49 @@ struct VrPage {
     vr::HmdVector2_t scale{(float)kVrW, (float)kVrH};
     vr::VROverlay()->SetOverlayMouseScale(main, &scale);
     vr::VROverlay()->SetOverlayRaw(thumb, icon.px.data(), icon.w, icon.h, 4);
-    int32_t adapter = -1;
-    vr::VRSystem()->GetDXGIOutputInfo(&adapter);
-    IDXGIFactory1 *fac = nullptr;
-    IDXGIAdapter1 *ad = nullptr;
-    if (adapter >= 0 && SUCCEEDED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), (void **)&fac))) fac->EnumAdapters1(adapter, &ad);
-    D3D11CreateDevice(ad, ad ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0,
-                      D3D11_SDK_VERSION, &dev, nullptr, &ctx);
-    if (ad) ad->Release();
-    if (fac) fac->Release();
-    D3D11_TEXTURE2D_DESC td{};
-    td.Width = kVrW;
-    td.Height = kVrH;
-    td.MipLevels = td.ArraySize = 1;
-    td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;  // swr's byte order
-    td.SampleDesc.Count = 1;
-    td.Usage = D3D11_USAGE_DEFAULT;
-    td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-    for (auto &t : tex)
-      if (dev) dev->CreateTexture2D(&td, nullptr, &t);
     return true;
   }
 
-  void Show(swr::Image &img) {
-    if (tex[0] && tex[1]) {
-      ID3D11Texture2D *t = tex[flip ^= 1];
-      ctx->UpdateSubresource(t, 0, nullptr, img.px.data(), img.w * 4, 0);
-      ctx->Flush();
-      vr::Texture_t vt{t, vr::TextureType_DirectX, vr::ColorSpace_Gamma};
-      vr::VROverlay()->SetOverlayTexture(main, &vt);
-    } else {
-      vr::VROverlay()->SetOverlayRaw(main, img.px.data(), img.w, img.h, 4);
+  // the graphics card the headset is on: SteamVR only takes a page from there
+  static Com<IDXGIAdapter> Adapter() {
+    int32_t n = -1;
+    vr::VRSystem()->GetDXGIOutputInfo(&n);
+    Com<IDXGIFactory1> all;
+    Com<IDXGIAdapter> a;
+    if (n >= 0 && SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&all)))) all->EnumAdapters(n, &a);
+    return a;
+  }
+
+  // where the next page is drawn
+  ID3D11RenderTargetView *Next(const Gpu &gpu) {
+    flip ^= 1;
+    if (!to[flip]) {
+      D3D11_TEXTURE2D_DESC d{};
+      d.Width = kVrW;
+      d.Height = kVrH;
+      d.MipLevels = d.ArraySize = d.SampleDesc.Count = 1;
+      d.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+      d.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+      if (SUCCEEDED(gpu.Device()->CreateTexture2D(&d, nullptr, tex[flip].ReleaseAndGetAddressOf())))
+        gpu.Device()->CreateRenderTargetView(tex[flip].Get(), nullptr, &to[flip]);
     }
+    return to[flip].Get();
+  }
+
+  void Show(const Gpu &gpu) {
+    if (!to[flip]) return;
+    gpu.Context()->Flush();
+    vr::Texture_t vt{tex[flip].Get(), vr::TextureType_DirectX, vr::ColorSpace_Gamma};
+    vr::VROverlay()->SetOverlayTexture(main, &vt);
+  }
+
+  void Drop() {  // before its graphics card goes
+    for (auto &t : to) t.Reset();
+    for (auto &t : tex) t.Reset();
   }
 
   void Release() {  // after VR_Shutdown, which takes the overlays with it
-    for (auto &t : tex)
-      if (t) t->Release(), t = nullptr;
-    if (ctx) ctx->Release(), ctx = nullptr;
-    if (dev) dev->Release(), dev = nullptr;
+    Drop();
     main = thumb = vr::k_ulOverlayHandleInvalid;
   }
 };
@@ -393,14 +397,17 @@ struct App : Actions {
   ImFontAtlas *atlas = nullptr;
   ImGuiContext *desk_ctx = nullptr, *vr_ctx = nullptr;
   float desk_applied = 0, vr_applied = 0;  // the scale each context's style was made for
-  swr::Image desk_img, vr_img, icon;
-  std::vector<uint32_t> bgra;  // desk_img for GDI
+  swr::Image icon;
+  Gpu gpu;
+  Screen screen;             // the window's
+  int desk_w = 0, desk_h = 0;
+  double gpu_retry = 0;
   HWND hwnd = nullptr;
   float dpi = 1;
   bool managed = false;  // started while SteamVR runs: lives as long as it, and closing only hides the window
   bool quit = false, mouse_in = false;
   ImGuiMouseCursor cursor = ImGuiMouseCursor_Arrow;
-  double desk_input = -1, vr_input = -1, desk_drawn = -1, vr_drawn = -1;
+  double desk_input = -1, vr_input = -1, vr_scrolled = -1, desk_drawn = -1, vr_drawn = -1;
 
   Mapped<QlhsStatus> shm{QLHS_SHM_NAME};
   Mapped<LhsExtra> xshm{LHS_SHM_NAME};
@@ -415,6 +422,7 @@ struct App : Actions {
   double req_at = 0;
 
   bool server_up = false, vr_up = false;
+  SteamVrModels models;
   double vr_retry = 0, devices_at = -1, server_at = -1;
   bool devices_refresh = true;
   struct Cached {
@@ -619,6 +627,8 @@ struct App : Actions {
     vr::VR_Init(&err, vr::VRApplication_Overlay);
     if (err == vr::VRInitError_None && page.Start(icon)) {
       vr_up = true;
+      const Com<IDXGIAdapter> on = VrPage::Adapter();
+      if (on && !gpu.Is(on.Get())) StartGpu(on.Get());
       devices_refresh = true;
       vr_drawn = -1;
     } else {
@@ -630,6 +640,7 @@ struct App : Actions {
 
   void StopVr() {
     if (!vr_up) return;
+    models.Stop(vr::VRRenderModels());
     vr::VR_Shutdown();
     page.Release();
     vr_up = false;
@@ -660,7 +671,8 @@ struct App : Actions {
       float mx = ev.data.mouse.x, my = kVrH - ev.data.mouse.y;  // overlay mouse y is from the bottom
       switch (ev.eventType) {
         case vr::VREvent_MouseMove:
-          io.AddMousePosEvent(mx, my);
+          // not while the thumbstick scrolls: Dear ImGui takes only one of the two each frame, and falls behind
+          if (m.now - vr_scrolled > 0.1) io.AddMousePosEvent(mx, my);
           vr_input = m.now;
           break;
         case vr::VREvent_MouseButtonDown:
@@ -672,11 +684,13 @@ struct App : Actions {
           break;
         case vr::VREvent_ScrollSmooth:
           io.AddMouseWheelEvent(ev.data.scroll.xdelta, ev.data.scroll.ydelta);
-          vr_input = m.now;
+          vr_input = vr_scrolled = m.now;
           break;
         case vr::VREvent_FocusLeave:
         case vr::VREvent_OverlayHidden:
           io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+          io.AddMouseButtonEvent(0, false);  // its release may never come
+          io.AddMouseButtonEvent(1, false);
           vr_input = m.now;
           break;
         case vr::VREvent_OverlayShown: vr_drawn = -1; break;
@@ -699,6 +713,7 @@ struct App : Actions {
     Device d;
     d.serial = Prop(i, vr::Prop_SerialNumber_String);
     d.model = Prop(i, vr::Prop_ModelNumber_String);
+    d.shape = Prop(i, vr::Prop_RenderModelName_String);
     d.lighthouse = Prop(i, vr::Prop_TrackingSystemName_String) == "lighthouse";
     if (d.lighthouse) {
       d.driver = Prop(i, vr::Prop_DriverVersion_String);
@@ -734,6 +749,16 @@ struct App : Actions {
       d.charging = s->GetBoolTrackedDeviceProperty(i, vr::Prop_DeviceIsCharging_Bool, &e) && !e;
     }
     return d;
+  }
+
+  // the 3D models of the devices there are, while the page that draws them is on screen
+  void LoadModels() {
+    std::vector<std::string> names;
+    for (const Device &d : m.devices) {
+      if (!d.shape.empty()) names.push_back(d.shape);
+      if (d.kind == kDevHmd && ui::ShapeOf(m, d) == room::Plain(room::kPlainHeadset)) names.push_back("generic_hmd");
+    }
+    models.Load(vr::VRRenderModels(), names, m.now, m.shapes);
   }
 
   // how steadily each lighthouse device tracks
@@ -805,7 +830,7 @@ struct App : Actions {
   }
 
   // ---- drawing
-  ImGuiContext *MakeContext() {
+  ImGuiContext *MakeContext(bool vr = false) {
     ImGuiContext *c = ImGui::CreateContext(atlas);
     ImGui::SetCurrentContext(c);
     ImGuiIO &io = ImGui::GetIO();
@@ -816,16 +841,32 @@ struct App : Actions {
     io.ConfigErrorRecoveryEnableAssert = false;
     io.ConfigErrorRecoveryEnableTooltip = false;
     io.ConfigDebugHighlightIdConflicts = false;
+    if (vr) io.MouseDoubleClickTime = 0.5f, io.MouseDoubleClickMaxDist = 40;  // a laser pointer isn't as steady as a mouse
     ImGuiPlatformIO &pio = ImGui::GetPlatformIO();
     pio.Platform_GetClipboardTextFn = ImGuiGetClipboard;
     pio.Platform_SetClipboardTextFn = ImGuiSetClipboard;
     return c;
   }
 
-  void Frame(ImGuiContext *ctx, ui::View &v, swr::Image &img, float scale, float &applied, double &drawn, Actions &acts) {
+  void StartGpu(IDXGIAdapter *on = nullptr) {
+    screen.Stop(gpu);
+    page.Drop();
+    if (!gpu.Start(on) && !gpu.Start()) gpu.Start(nullptr, true);
+  }
+
+  // the graphics card is gone after its driver crashed or was updated
+  bool HaveGpu() {
+    if (!gpu.Ready() && m.now >= gpu_retry) {
+      gpu_retry = m.now + 1;
+      StartGpu(vr_up ? VrPage::Adapter().Get() : nullptr);
+    }
+    return gpu.Ready();
+  }
+
+  void Frame(ImGuiContext *ctx, ui::View &v, ID3D11RenderTargetView *to, int w, int h, float scale, float &applied, double &drawn, Actions &acts) {
     ImGui::SetCurrentContext(ctx);
     ImGuiIO &io = ImGui::GetIO();
-    io.DisplaySize = ImVec2((float)img.w, (float)img.h);
+    io.DisplaySize = ImVec2((float)w, (float)h);
     io.DeltaTime = drawn > 0 ? (float)std::clamp(m.now - drawn, 0.001, 1.0) : 1.f / 60;
     if (applied != scale) {
       ui::ApplyStyle(scale);
@@ -835,8 +876,7 @@ struct App : Actions {
     ImGui::NewFrame();
     ui::Draw(m, v, acts);
     ImGui::Render();
-    swr::UpdateTextures(ImGui::GetDrawData());
-    swr::Render(ImGui::GetDrawData(), img, ui::col::bg);
+    gpu.Draw(ImGui::GetDrawData(), to, w, h, ui::col::bg);
     drawn = m.now;
   }
 
@@ -874,30 +914,16 @@ struct App : Actions {
   float DeskScale() const { return dpi * m.prefs.ui_scale; }
 
   void DrawDesktop() {
-    if (desk_img.w <= 0 || desk_img.h <= 0) return;
-    Frame(desk_ctx, desk_view, desk_img, DeskScale(), desk_applied, desk_drawn, *this);
+    if (desk_w <= 0 || desk_h <= 0 || !HaveGpu() || (!screen.Target() && !screen.Start(gpu, hwnd, desk_w, desk_h))) return;
+    Frame(desk_ctx, desk_view, screen.Target(), desk_w, desk_h, DeskScale(), desk_applied, desk_drawn, *this);
+    screen.Show();
     cursor = ImGui::GetMouseCursor();
     if (mouse_in) SetCursorNow();
-    bgra.resize(desk_img.px.size());
-    const uint32_t *src = desk_img.px.data();
-    for (size_t i = 0; i < bgra.size(); i++) {
-      uint32_t v = src[i];
-      bgra[i] = (v & 0xFF00FF00u) | ((v & 255) << 16) | ((v >> 16) & 255);
-    }
-    HDC dc = GetDC(hwnd);
-    Blit(dc);
-    ReleaseDC(hwnd, dc);
   }
 
-  void Blit(HDC dc) {
-    if (bgra.size() != (size_t)desk_img.w * desk_img.h || bgra.empty()) return;
-    BITMAPINFO bi{};
-    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
-    bi.bmiHeader.biWidth = desk_img.w;
-    bi.bmiHeader.biHeight = -desk_img.h;
-    bi.bmiHeader.biPlanes = 1;
-    bi.bmiHeader.biBitCount = 32;
-    SetDIBitsToDevice(dc, 0, 0, desk_img.w, desk_img.h, 0, 0, 0, desk_img.h, bgra.data(), &bi, DIB_RGB_COLORS);
+  void DrawVr() {
+    if (!HaveGpu()) return;
+    Frame(vr_ctx, vr_view, page.Next(gpu), kVrW, kVrH, kVrScale * m.prefs.ui_scale, vr_applied, vr_drawn, *this);
   }
 
   void SetCursorNow() {
@@ -930,16 +956,16 @@ struct App : Actions {
     switch (msg) {
       case WM_PAINT: {
         PAINTSTRUCT ps;
-        HDC dc = BeginPaint(h, &ps);
-        if (bgra.size() == (size_t)desk_img.w * desk_img.h && !bgra.empty()) Blit(dc);
-        else FillRect(dc, &ps.rcPaint, (HBRUSH)GetStockObject(BLACK_BRUSH));
+        BeginPaint(h, &ps);
         EndPaint(h, &ps);
+        desk_drawn = -1;
         return 0;
       }
       case WM_ERASEBKGND: return 1;
       case WM_SIZE:
-        if (w != SIZE_MINIMIZED && LOWORD(l) > 0 && HIWORD(l) > 0 && (LOWORD(l) != desk_img.w || HIWORD(l) != desk_img.h)) {
-          desk_img.Resize(LOWORD(l), HIWORD(l));
+        if (w != SIZE_MINIMIZED && LOWORD(l) > 0 && HIWORD(l) > 0 && (LOWORD(l) != desk_w || HIWORD(l) != desk_h)) {
+          desk_w = LOWORD(l), desk_h = HIWORD(l);
+          screen.Size(desk_w, desk_h);
           m.now = Now();
           DrawDesktop();  // also while the edge is dragged: the main loop waits for the sizing to end
         }
@@ -1064,7 +1090,7 @@ struct App : Actions {
     DwmSetWindowAttribute(hwnd, 35 /* DWMWA_CAPTION_COLOR, Windows 11 */, &cap, sizeof cap);
     RECT cr;
     GetClientRect(hwnd, &cr);
-    if (cr.right > 0 && cr.bottom > 0) desk_img.Resize(cr.right, cr.bottom);
+    if (cr.right > 0 && cr.bottom > 0) desk_w = cr.right, desk_h = cr.bottom;
     // started with SteamVR, maybe under a game: don't take the focus
     if (show) ShowWindow(hwnd, managed ? SW_SHOWNOACTIVATE : SW_SHOWNORMAL);
   }
@@ -1081,7 +1107,7 @@ struct App : Actions {
 
     atlas = IM_NEW(ImFontAtlas)();
     ui::LoadFonts(atlas);
-    vr_ctx = MakeContext();
+    vr_ctx = MakeContext(true);
     desk_ctx = MakeContext();
     vr_view.vr = true;
     icon = ui::IconImage(desk_ctx, atlas, 256);
@@ -1115,12 +1141,14 @@ struct App : Actions {
       if (quit) break;
       m.vr = vr_up;
       // the tracking view's devices move with SteamVR's poses: often while it's on screen
-      bool tracking_shown = (desk_view.page == ui::kTracking && hwnd && IsWindowVisible(hwnd) && !IsIconic(hwnd)) ||
-                            (vr_view.page == ui::kTracking && vr_up && vr::VROverlay()->IsOverlayVisible(page.main));
-      if (vr_up && m.now - devices_at >= (tracking_shown ? 1 / 60. : 0.1)) {
+      const bool in_window = desk_view.page == ui::kTracking && hwnd && IsWindowVisible(hwnd) && !IsIconic(hwnd);
+      const bool in_vr = vr_view.page == ui::kTracking && vr_up && vr::VROverlay()->IsOverlayVisible(page.main);
+      const bool tracking_shown = in_window || in_vr, in_use = in_vr || (in_window && GetForegroundWindow() == hwnd);
+      if (vr_up && m.now - devices_at >= (in_use ? 1 / 60. : 0.095)) {
         devices_at = m.now;
         ReadDevices();
       }
+      if (vr_up && tracking_shown) LoadModels();
       if (m.now - log_at >= 1) {
         log_at = m.now;
         log.Poll(m.log);
@@ -1144,6 +1172,7 @@ struct App : Actions {
         return (desk_view.page == page_no && hwnd && IsWindowVisible(hwnd) && !IsIconic(hwnd)) ||
                (vr_view.page == page_no && vr_up && vr::VROverlay()->IsOverlayVisible(page.main));
       };
+      if (on(ui::kOverview) || on(ui::kStations)) ble::Listen(5);  // they show whether each base station is on
       oh.Poll(m.now, server_up && ui::Openhouse(m) && on(ui::kDevices));
       m.oh = oh.info;
       if (!on(ui::kDevices)) {
@@ -1153,19 +1182,18 @@ struct App : Actions {
         m.have_usb = ReadUsbDongles(m.usb);
       }
 
-      // draw what's visible: quickly after input (hover, presses), 30 times a second while the tracking view or the
-      // cameras are on screen (they move), a few times a second otherwise
+      // draw what's visible: quickly after input (hover, presses), and as often as the page needs otherwise
       bool desk_busy = m.now - desk_input < 0.6, vr_busy = m.now - vr_input < 0.6;
-      double desk_every = desk_busy ? 1 / 60. : ui::Live(desk_view.page) ? 1 / 30. : 0.2;
-      double vr_every = vr_busy ? 1 / 45. : ui::Live(vr_view.page) ? 1 / 30. : 0.2;
+      double desk_every = desk_busy ? 1 / 60. : ui::Every(desk_view.page, GetForegroundWindow() == hwnd);
+      double vr_every = vr_busy ? 1 / 45. : ui::Every(vr_view.page, true);
       bool desk_vis = hwnd && IsWindowVisible(hwnd) && !IsIconic(hwnd);
       if (desk_vis && (desk_drawn < 0 || m.now - desk_drawn >= desk_every)) DrawDesktop();
       bool vr_vis = vr_up && vr::VROverlay()->IsOverlayVisible(page.main);
       if (vr_vis && (vr_drawn < 0 || m.now - vr_drawn >= vr_every)) {
-        if (vr_img.w != kVrW) vr_img.Resize(kVrW, kVrH);
-        Frame(vr_ctx, vr_view, vr_img, kVrScale * m.prefs.ui_scale, vr_applied, vr_drawn, *this);
-        page.Show(vr_img);
+        DrawVr();
+        page.Show(gpu);
       }
+      if (!desk_vis && !vr_vis) gpu.Rest();
       DWORD wait = (desk_vis && desk_every < 0.1) || (vr_vis && vr_every < 0.1) ? 5 : vr_vis ? 16 : 50;
       HANDLE ev = link.Event();
       MsgWaitForMultipleObjects(ev ? 1 : 0, &ev, FALSE, wait, QS_ALLINPUT);
@@ -1176,10 +1204,12 @@ struct App : Actions {
     StopVr();
     if (hwnd) ShowWindow(hwnd, SW_HIDE);
     if (vr_gone && m.prefs.on_quit)
-      ble::PowerAllAndWait(m.prefs.on_quit == 1 ? kCmdStandby : kCmdSleep, m.prefs.known_stations, 12);
+      ble::PowerAllAndWait(m.prefs.on_quit == 1 ? kCmdStandby : kCmdSleep, m.prefs.known_stations, 20);  // about 3 s each
     ble::Stop();
     oh.Stop();
     link.Stop();
+    screen.Stop(gpu);
+    gpu.Stop();
     if (hwnd) DestroyWindow(hwnd);
     ImGui::DestroyContext(desk_ctx);
     ImGui::DestroyContext(vr_ctx);
@@ -1207,12 +1237,12 @@ int SelfTest(App &app, HINSTANCE inst, const std::string &out) {
   app.log.path = app.driver_dir + L"\\lhsync.log";
   app.atlas = IM_NEW(ImFontAtlas)();
   ui::LoadFonts(app.atlas);
-  app.vr_ctx = app.MakeContext();
+  app.vr_ctx = app.MakeContext(true);
   app.desk_ctx = app.MakeContext();
   app.vr_view.vr = true;
   app.icon = ui::IconImage(app.desk_ctx, app.atlas, 256);
   app.MakeWindow(inst, false);
-  line(app.hwnd ? F("window: made, hidden, %dx%d, dpi scale %.2f", app.desk_img.w, app.desk_img.h, app.dpi) : "window: FAILED");
+  line(app.hwnd ? F("window: made, hidden, %dx%d, dpi scale %.2f", app.desk_w, app.desk_h, app.dpi) : "window: FAILED");
 
   for (double t0 = Now(); Now() - t0 < 1.5; Sleep(50)) {
     m.now = Now();
@@ -1228,26 +1258,34 @@ int SelfTest(App &app, HINSTANCE inst, const std::string &out) {
   app.log.Poll(m.log);
   line(F("log: %zu lines%s%s", m.log.size(), m.log.empty() ? "" : ", last: ", m.log.empty() ? "" : m.log.back().c_str()));
 
+  app.DrawDesktop();  // the first one starts the graphics card
   double a = Now();
   for (int i = 0; i < 30; i++) {
     m.now = Now();
     app.DrawDesktop();
   }
-  line(F("desktop frame %dx%d at %.2f: %.1f ms", app.desk_img.w, app.desk_img.h, app.DeskScale(), (Now() - a) / 30 * 1000));
-  app.vr_img.Resize(kVrW, kVrH);
+  line(F("desktop frame %dx%d at %.2f: %.0f us", app.desk_w, app.desk_h, app.DeskScale(), (Now() - a) / 30 * 1e6));
   a = Now();
-  for (int i = 0; i < 10; i++) {
+  for (int i = 0; i < 30; i++) {
     m.now = Now();
-    app.Frame(app.vr_ctx, app.vr_view, app.vr_img, kVrScale * m.prefs.ui_scale, app.vr_applied, app.vr_drawn, app);
+    app.DrawVr();
   }
-  line(F("SteamVR page frame %dx%d: %.1f ms", kVrW, kVrH, (Now() - a) / 10 * 1000));
+  line(F("SteamVR page frame %dx%d: %.0f us", kVrW, kVrH, (Now() - a) / 30 * 1e6));
+  const bool drawn = app.gpu.Ready() && app.screen.Target();
+  app.gpu.Stop();
+  app.gpu_retry = 0;
+  app.DrawDesktop();
+  app.DrawVr();
+  const bool again = app.gpu.Ready() && app.screen.Target();
+  if (!drawn || !again) failed = true;
+  line(F("graphics card: %s (drawn %d, again after it was gone %d)", drawn && again ? "ok" : "FAILED", drawn, again));
   m.prefs.developer = true;
   for (int p = 0; p < ui::kPageCount; p++) {
     app.desk_view.page = app.vr_view.page = p;
     for (int i = 0; i < 2; i++) {
       m.now = Now();
       app.DrawDesktop();
-      app.Frame(app.vr_ctx, app.vr_view, app.vr_img, kVrScale, app.vr_applied, app.vr_drawn, app);
+      app.DrawVr();
     }
   }
   line("pages: every page drawn in both (window, SteamVR)");
@@ -1294,6 +1332,7 @@ int SelfTest(App &app, HINSTANCE inst, const std::string &out) {
   }
 
   ble::Start();
+  ble::Listen(60);
   int bs = 0;
   bool scanning = false;
   for (double t0 = Now(); Now() - t0 < 40; Sleep(200)) ble::Fill(bs, scanning, m.power);

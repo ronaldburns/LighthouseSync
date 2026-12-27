@@ -1,5 +1,5 @@
-// LighthouseSync dashboard: draws Dear ImGui's frames into an RGBA buffer on the CPU, so the same page goes to the
-// desktop window, the SteamVR overlay texture and the headset's panel without a GPU renderer for each.
+// Draws Dear ImGui's frames into an RGBA buffer on the CPU, for the headset's panel and the icon. The dashboard's pages are
+// drawn by the graphics card (gpu.h).
 #pragma once
 #include <stdint.h>
 

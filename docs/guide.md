@@ -134,8 +134,17 @@ already knows.
 
 ### Tracking view
 
-Where the headset, base stations, trackers and controllers are in your play space, live, from above or from
-the front.
+Your play space in 3D, live: where the headset, base stations, trackers and controllers are, and which way they
+point. Drag to turn it, scroll to zoom to what's under the pointer, and double-click to go back to the start. In
+SteamVR, use the laser pointer and the thumbstick.
+
+A line goes from each device down to the floor. The ring there is green while the device tracks. When it doesn't,
+the ring is gray and the device is see-through.
+
+The devices look as they do in SteamVR, because their 3D models come from your SteamVR. One that has no model there
+gets a plain shape. In a view of the whole room they're drawn larger than they are, and close up in their real size.
+
+**Above and front** shows the room in two flat pictures instead, both at the same scale.
 
 ![The Tracking view](lighthousesync/tracking-view.png)
 

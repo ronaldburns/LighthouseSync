@@ -22,6 +22,7 @@
 #include "blobs.h"
 #include "csid_vc.h"
 #include "lhsight.h"
+#include "xr_log.h"
 
 #define NCAM 4    // XRService's tracking cameras; its indices are the calibration's cameras
 #define NBUF 16   // buffers per camera ring read with VIDIOC_QUERYBUF
@@ -58,6 +59,7 @@ struct cam {
   u32 top;                   // highest frame sequence found in the stream: a lower one starts a new stream
   unsigned watch;            // RDIs of the CSID behind the camera whose filters are watched (cv_watch)
   u32 wval[CV_NRDI];         // their CFG0 values
+  int rdi;                   // RDI that feeds the node (cv_node_rdi), -1 unknown
 };
 static struct cam C[NCAM];
 static struct bl_bufs bb;
@@ -126,40 +128,51 @@ static pid_t xrservice_pid(void) {
   return found;
 }
 
-// The video node of each camera index, from XRService's log (the last start's lines):
-// "TrackingCameraInit: index: <index>. video device: <node>".
-static int camera_nodes(pid_t xr) {
-  char dir[64], log[512] = "";
-  snprintf(dir, sizeof dir, "/proc/%d/fd", xr);
-  DIR *d = opendir(dir);
-  if (!d) return 0;
-  struct dirent *e;
-  while ((e = readdir(d))) {
-    char p[400], l[512];
-    snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
-    ssize_t n = readlink(p, l, sizeof l - 1);
-    if (n <= 0) continue;
-    l[n] = 0;
-    if (strstr(l, "/XRService-") && n > 4 && !strcmp(l + n - 4, ".log")) {
-      snprintf(log, sizeof log, "%s", l);
-      break;
-    }
-  }
-  closedir(d);
-  FILE *f = log[0] ? fopen(log, "r") : NULL;
+// The video node of each camera index, from a log of XRService (the last start's lines).
+static int log_nodes(const char *path) {
+  FILE *f = fopen(path, "r");
   if (!f) return 0;
-  char line[1024];
-  int found = 0;
+  char line[1024], dev[64];
+  int found = 0, i;
   while (fgets(line, sizeof line, f)) {
-    const char *s = strstr(line, "TrackingCameraInit: index: ");
-    int i;
-    char dev[64];
-    if (!s || sscanf(s, "TrackingCameraInit: index: %d. video device: %63[^. \n]", &i, dev) != 2 || i < 0 || i >= NCAM) continue;
+    if (!xl_camera(line, &i, dev) || i < 0 || i >= NCAM) continue;
     if (!C[i].dev[0]) found++;
     snprintf(C[i].dev, sizeof C[i].dev, "%s", dev);
   }
   fclose(f);
   return found;
+}
+
+static int camera_nodes(pid_t xr) {
+  char dir[64];
+  snprintf(dir, sizeof dir, "/proc/%d/fd", xr);
+  DIR *d = opendir(dir);
+  if (!d) return 0;
+  struct dirent *e;
+  int found = 0;
+  while (!found && (e = readdir(d))) {
+    char p[400], l[512];
+    snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+    ssize_t n = readlink(p, l, sizeof l - 1);
+    if (n <= 0) continue;
+    l[n] = 0;
+    if (xl_is_log(l)) found = log_nodes(p);
+  }
+  closedir(d);
+  return found;
+}
+
+// The CSID RDI that feeds a video node ("/dev/video9"), -1 unknown.
+static int node_rdi(const char *dev) {
+  const char *base = strrchr(dev, '/') ? strrchr(dev, '/') + 1 : dev;
+  char path[128], name[64] = "";
+  if (snprintf(path, sizeof path, "/sys/class/video4linux/%s/name", base) >= (int)sizeof path) return -1;
+  int fd = open(path, O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return -1;
+  ssize_t n = read(fd, name, sizeof name - 1);
+  close(fd);
+  name[n > 0 ? n : 0] = 0;
+  return cv_node_rdi(name);
 }
 
 static int querybuf(struct cam *c, int i, struct v4l2_buffer *b, struct v4l2_plane *pl) {
@@ -182,6 +195,7 @@ static void add_pitch(struct cam *c, size_t s, size_t len) {
 static int open_camera(struct cam *c) {
   c->vfd = open(c->dev, O_RDWR | O_NONBLOCK | O_CLOEXEC);
   if (c->vfd < 0) { out("E cannot open %s: %s", c->dev, strerror(errno)); return -1; }
+  c->rdi = node_rdi(c->dev);
   struct v4l2_format f = {.type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE};
   if (ioctl(c->vfd, VIDIOC_G_FMT, &f)) { out("E %s: VIDIOC_G_FMT: %s", c->dev, strerror(errno)); return -1; }
   c->w = f.fmt.pix_mp.width;
@@ -426,10 +440,18 @@ static int set_apart(struct cam *c, u32 v[CV_NRDI], const u32 want[CV_NRDI], uns
   return -1;
 }
 
+// 1 when every camera given is on RDI0. RDI0 filters VC 0 on both kernels (csid_vc.h): none can be a duplicate, and their
+// registers are not needed. With a camera on another RDI, an unreadable register can hide a duplicate.
+static int given_on_rdi0(void) {
+  for (int k = 0; k < NCAM; k++)
+    if (given >> k & 1 && C[k].rdi != 0) return 0;
+  return 1;
+}
+
 // Reads all RDI filters of the CSID behind each camera given and sets apart those that filter one VC; registers that
-// cannot be read or set apart: backups read (use_backups). Then watches the RDIs a reset would put on one VC
-// (cv_watch). The first time, decides the cameras read. Returns 1 when it changed the filters or the cameras read: the
-// frames in the buffers predate the change.
+// cannot be read (unless given_on_rdi0) or set apart: backups read (use_backups). Then watches the RDIs a reset would put
+// on one VC (cv_watch). The first time, decides the cameras read. Returns 1 when it changed the filters or the cameras
+// read: the frames in the buffers predate the change.
 static int check_csids(void) {
   if (vc_off) return 0;
   int changed = 0;
@@ -439,6 +461,11 @@ static int check_csids(void) {
     u32 v[CV_NRDI], want[CV_NRDI];
     char why[300];
     if (csid_read(c->vfd, v)) {
+      if (given_on_rdi0()) {
+        c->watch = 0;
+        if (!decided) out("I %s: CSID registers not readable (%s), not needed: the cameras are on RDI0", c->dev, strerror(errno));
+        continue;
+      }
       snprintf(why, sizeof why, "CSID registers not readable through %s: %s", c->dev, strerror(errno));
       use_backups(why);
       return 1;

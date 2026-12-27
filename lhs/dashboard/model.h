@@ -12,6 +12,7 @@
 #include "../common/lhs_dots.h"
 #include "../common/lhs_fork.h"
 #include "../common/lhs_room.h"
+#include "shapes.h"
 
 namespace lhs {
 
@@ -21,6 +22,7 @@ enum DeviceKind { kDevHmd, kDevStation, kDevController, kDevTracker, kDevOther }
 struct Device {
   int kind = kDevOther;
   std::string serial, model;
+  std::string shape;      // its 3D model's name in SteamVR
   bool tracking = false;  // pose valid and running OK
   float p[3] = {};
   float R[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};  // rotation, rows
@@ -169,6 +171,7 @@ struct Model {
   bool vr = false;
   std::vector<Device> devices;
   std::map<std::string, TrackStats> tracks;  // by serial
+  std::map<std::string, room::MeshPtr> shapes;  // SteamVR's 3D models by name, null: it has none
   OpenhouseInfo oh;
   bool have_play_area = false;
   float play_area[4][3] = {};  // corners, standing space

@@ -162,8 +162,13 @@ bool Solver::LevelAxis(V3 pivot, V3 axis, AxisR &out) {
 }
 
 void Solver::Relevel(const X4 &x) {
+  for (Other &o : other_) {  // each stays where it was from x_
+    const double yaw = o.x[0] - x_[0];
+    o.x = Moved(x, yaw, V3{o.x[1], o.x[2], o.x[3]} - Ry(yaw) * V3{x_[1], x_[2], x_[3]});
+  }
   x_ = anchor_ = x;
   has_x_ = has_anchor_ = true;
+  last_.can = false;
   has_acq_x_ = false;  // the acquisition candidate belongs to the stations before the level
 }
 

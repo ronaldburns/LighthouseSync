@@ -29,5 +29,6 @@ std::vector<Case> RecordingTests();
 std::vector<Case> OpenhouseLinkTests();
 std::vector<Case> HeadsetTests();
 std::vector<Case> ReaderTests();
+std::vector<Case> TrackingViewTests();
 
 }  // namespace test

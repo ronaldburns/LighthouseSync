@@ -162,7 +162,7 @@ jobs:
           description: LighthouseSync
           description-url: ${{ github.server_url }}/${{ github.repository }}
 
-      # Draws every page with sample data into PNGs, on the CPU like the real window, without opening one
+      # Draws every page with sample data into PNGs, without opening a window
       - name: Render the dashboard's pages
         shell: pwsh
         run: |
