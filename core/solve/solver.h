@@ -140,6 +140,7 @@ class Solver {
   // No alignment fits, because the stations are tilted against the headset: looks for one together with the tilt, three or
   // more stations. Each call also starts from another tilt, so it can be off by up to 13 deg. support: as in Acquire.
   bool FindLevel(double now, V3 pivot, LevelR &out, int &support);
+  int ThinnedScore(const X4 &x, double now);  // the support of x, as in Acquire
   int StationsFit(double now);  // how many stations have sightings that fit the alignment
   bool LevelAxis(V3 pivot, V3 axis, AxisR &out);  // two stations: the tilt about the axis across them
   void Relevel(const X4 &x);  // the alignment for the stations after a level step
@@ -194,6 +195,8 @@ class Solver {
   double dot_said_ = 0;
   bool Starved(const Rays &r) const;
   bool OnLamp(const X4 &x, const Rays &r, std::string &which) const;
+  bool OnLamp(const X4 &x, const std::vector<std::string> &keys, const std::vector<V3> &S, const std::vector<V3> &Z, const Rays &r,
+              std::string &which) const;
   // true: dim sightings always count (RigTraits::dim_dots).
   std::atomic<bool> dim_dots_{false};
   double DimGate() const { return starved_ ? INLIER : -1; }
@@ -242,7 +245,6 @@ class Solver {
   // than those do: then x split one station's sightings up.
   bool OneStation(const X4 &x, const std::vector<V3> &S, const std::vector<V3> &Z, const Rays &t);
   void Regain(double now, int cur, int sa);
-  int ThinnedScore(const X4 &x, double now);
   // 1: the lighthouse devices worn or held favour a, 2: b, 0: neither.
   int BodyFavours(const X4 &a, const X4 &b, double &da, double &db, std::string &how, double *ma = nullptr,
                   double *mb = nullptr) const;

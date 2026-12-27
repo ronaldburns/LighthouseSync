@@ -117,9 +117,11 @@ bool Solver::FindLevel(double now, V3 pivot, LevelR &out, int &support) {
     Own(std::mt19937_64 &a, std::mt19937_64 &b) : a(a), b(b) { std::swap(a, b); }
     ~Own() { std::swap(a, b); }
   } own(rng_, find_rng_);
-  // Every other call starts from the level as it is, the ones between from 5 deg off it six ways, then 10 deg eight ways.
+  // Every other call starts from the level as it is, the ones between from 5 deg off it six ways, then 10 deg eight ways. After
+  // one that found something, the next starts from there too.
+  const int n = find_n_++;
   M3 L0;
-  if (const int n = find_n_++; n % 2) {
+  if (n % 2) {
     const int k = n / 2 % 14;
     const double by = (k < 6 ? 5 : 10) / kDeg, way = k < 6 ? k * kPi / 3 : (k - 6) * kPi / 4;
     L0 = Tilt(by * std::cos(way), by * std::sin(way));
@@ -157,13 +159,21 @@ bool Solver::FindLevel(double now, V3 pivot, LevelR &out, int &support) {
       if (!f.ok) break;
       x = f.x;
       L = f.tilt * L;
+      if (gate == 3) {  // most of them end here
+        level(L);
+        Support(x, S, Z, r, 1.5, c);
+        f.ok = std::count_if(c.begin(), c.end(), [](int n) { return n >= 2; }) >= LEVEL_STATIONS;
+        if (!f.ok) break;
+      }
     }
     if (!f.ok || !f.cond) continue;
     level(L);
     Support(x, S, Z, r, INLIER, c);
     int held = 0;
     for (int n : c) held += n >= LEVEL_CELLS;
-    if (held < LEVEL_STATIONS || MotionDenies(x)) continue;
+    std::string lamp;
+    if (held < LEVEL_STATIONS || MotionDenies(x) || OnLamp(x, keys, S, Z, r, lamp)) continue;
+    if (now < refused_until_ && Apart(x, refused_x_, S0) < kRefuseNear) continue;
     std::vector<V3> P, Zq;
     Predict(x, S, Z, P, Zq);
     std::vector<double> in;
@@ -188,6 +198,7 @@ bool Solver::FindLevel(double now, V3 pivot, LevelR &out, int &support) {
   out.med = best->med;
   out.sd = 0;
   support = best->score;
+  find_n_ = n;
   return true;
 }
 

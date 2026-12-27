@@ -22,6 +22,7 @@ struct RoomFile {
   M3 anchor_R;
   M3 level;
   int level_n = 0;
+  bool by_cameras = false;  // the cameras' level is applied, not gravity's (EngineCore::FindStep)
   std::map<std::string, std::pair<V3, M3>> ref;
   std::map<std::string, Place> place;
 

@@ -46,7 +46,7 @@ class Sync {
   }
   bool SetCalibration(const std::string &json, std::string *error) { return core_->SetCalibration(json, error); }
   void SetChannels(const std::map<std::string, int> &channels) { core_->SetChannels(channels); }
-  void SetStationsRaw(const std::map<std::string, std::pair<V3, M3>> &raw) { core_->SetStationsRaw(raw); }
+  void SetStationsRaw(const std::map<std::string, std::pair<V3, M3>> &raw, bool held = false) { core_->SetStationsRaw(raw, held); }
   void OnHmdPose(double t, const Quat &q, V3 p) { core_->OnHmdPose(t, q, p); }
   void SetGravity(const M3 &tilt) { core_->SetGravity(true, tilt); }
   void OnBodyPose(int device, double t, V3 raw) { core_->OnBodyPose(device, t, raw); }

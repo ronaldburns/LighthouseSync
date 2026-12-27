@@ -91,9 +91,10 @@ class EngineCore {
   // tilt), the frame's turn on top of it now, the reference frame's key.
   bool GravityFrame(M3 &C, M3 &turn, std::string &key);
   void SetGravity(bool on, const M3 &tilt) {  // worker thread, as Tick
+    if (on && !gravity_on_) gravity_since_ = last_step_;
     gravity_on_ = on;
     gravity_ = tilt;
-    frame_.SetGravity(on && !overruled_, tilt);
+    frame_.SetGravity(on && !sfile_.by_cameras, tilt);
   }
   void SetPaused(bool p) { paused_ = p; }
   // Drops the sightings, the alignment, the applied transform, the kept height and the headset's saved alignment.
@@ -194,7 +195,7 @@ class EngineCore {
   bool room_raw_ = false;
   bool gravity_on_ = false;  // the gravity filter has a level (SetGravity)
   M3 gravity_;
-  bool overruled_ = false;   // the cameras found another one, which is applied (FindStep)
+  double gravity_since_ = 0;  // s
   std::string origin_raw_ = "runtime", room_id_raw_;
   uint64_t epoch_raw_ = 0, epoch_ = 0;  // the source's epoch: as set, and as Tick last saw it
   bool have_epoch_ = false, was_settled_ = false;  // was_settled_: at the last solver step
@@ -285,6 +286,7 @@ class EngineCore {
   void FindStep(const std::map<std::string, std::pair<V3, M3>> &raw, double now);
   void Relevelled(const std::map<std::string, std::pair<V3, M3>> &raw);  // the stations again, after a change of the level
   double unlocked_ = -1, last_find_ = -1e18;  // s: since when there's no lock (-1: there is), the last FindStep
+  int find_misses_ = 0;                       // calls in a row that found nothing
   bool found_ = false;                        // it found something, which the next one has to agree with
   Solver::LevelR found_at_;
   bool unseen_ = false;  // the alignment is the saved one, and nothing seen since fits it

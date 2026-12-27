@@ -5,7 +5,7 @@ What LighthouseSync changed, newest first. The first two numbers of a version ar
 ## 2.0.3
 
 - **Base stations can be moved.** After you put them up somewhere else, trackers could stay meters off for good. LighthouseSync now notices that what it saved doesn't fit anymore and lines everything up again.
-- **Rooms that are tilted in SteamVR line up too.** Moving a base station can tilt OpenHouse's whole room. LighthouseSync corrected up to 10 degrees and gave up beyond that. Now it's 30, and the headset's cameras correct the level when the trackers have it wrong.
+- **Rooms that are tilted in SteamVR line up too.** Moving a base station can tilt OpenHouse's whole room. LighthouseSync corrected up to 10 degrees and gave up beyond that. Now it's 30, and in a room tilted that far the headset's cameras help to find the level.
 
 Everything in detail: [release notes for 2.0.3](docs/releases/2.0.3.md).
 

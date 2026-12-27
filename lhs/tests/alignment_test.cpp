@@ -82,7 +82,7 @@ class Simulation {
       }
       if (now_ >= next_tick_) {
         next_tick_ += 0.05;
-        sync_.SetStationsRaw(raw_);
+        sync_.SetStationsRaw(raw_, held_);
         sync_.OnPing(now_ - 0.002, now_, now_ - 0.001 - room::kHeadsetClock);
         each(now_ - kStart, sync_.Tick(now_));
       }
@@ -106,6 +106,17 @@ class Simulation {
   void MisplaceStations(double most) {
     for (auto &s : raw_) s.second.first += V3{random_(-most, most), random_(-most, most), random_(-most, most)};
   }
+  // it says so of one of them
+  void Misreport(int i, V3 by) { raw_[stations_[i].serial].first += by; }
+  void HoldRoom() { held_ = true; }  // as OpenHouse does
+  // SteamVR is started again. The trackers' level takes a while to come
+  void Restart() {
+    sync_ = Sync(Config(), [this](const std::string &s) { test::Note("%6.1f s  %s", now_ - kStart, s.c_str()); });
+    std::string error;
+    sync_.SetCalibration(room::Calibration(setup_.headset), &error);
+    sync_.SetChannels(Channels(stations_));
+  }
+  void TellLevel() { sync_.SetGravity(room::Rx(-setup_.told / kDeg)); }
   // the headset's own tracking wanders around by up to so much, as real ones do
   void WanderHeadset(double degrees, double meters) { wander_deg_ = degrees, wander_m_ = meters; }
   // the headset finds itself somewhere else all at once, turned by 6 degrees
@@ -220,7 +231,7 @@ class Simulation {
   room::Raw raw_;
   Pose jump_, space_;
   double wander_deg_ = 0, wander_m_ = 0;
-  bool ready_ = false, elsewhere_ = false;
+  bool ready_ = false, elsewhere_ = false, held_ = false;
   int seen_ = 4;
   double pull_from_ = 0, pull_to_ = 0;
   double pose_rate_ = 90;
@@ -273,7 +284,10 @@ void NeverWrong(const Setup &setup, unsigned seed) {
   test::Note("%s", room.Spots().c_str());
   if (setup.headset != room::kSteamFrame && setup.clutter)  // the lamps can win for a while
     test::KnownLimit(!bad, "with lamps and no way to tell them by how often they're lit: wrong for %.0f s", bad * 0.05);
-  else Check(!bad, "never wrong: a base station was %.1f cm off at most (%.1f s over %.0f cm)", worst * 100, bad * 0.05, wrong * 100);
+  else if (setup.tilt >= 2) {  // with nothing to say how it's tilted, a wrong place can win for a while
+    test::KnownLimit(!bad, "tilted by %.1f degrees: wrong for %.0f s", setup.tilt, bad * 0.05);
+    Check(bad * 0.05 < 30, "wrong for %.0f s", bad * 0.05);
+  } else Check(!bad, "never wrong: a base station was %.1f cm off at most (%.1f s over %.0f cm)", worst * 100, bad * 0.05, wrong * 100);
   // with lamps it can't leave out, it takes its time over which way round the room is; far off level, it has to find that too
   Check(first >= 0 && first < ((setup.headset != room::kSteamFrame && setup.clutter) || setup.tilt >= 2 ? 100 : 60), "aligned after %.1f s", first);
   Check(!lost, "stays aligned");
@@ -322,6 +336,39 @@ void StationsMoved(const Setup &setup, unsigned seed) {
   test::Note("%s", room.Spots().c_str());
   Check(right >= 0 && right < 150, "right from %.0f s on (%.1f cm off in the end)", right, last * 100);
   Check(bad * 0.05 < 60, "more than 40 cm off for %.0f s", bad * 0.05);
+}
+
+// OpenHouse has a base station 20 cm too high. That's as good a reason for what the cameras see as a tilted room, but it isn't one
+void WrongStation(Layout layout, int station, bool held, unsigned seed) {
+  const Setup setup{"", 0, layout, 0, 1 / 30., 0.001, false, false, true, {9, 13, 6, 7}, room::kSteamFrame, 0, 0.0001};
+  Simulation room(setup, seed);
+  if (!room.ready()) return;
+  if (held) room.HoldRoom();
+  room.Run(90, [](double, const Transform &) {});
+  Check(room.Off() >= 0 && room.Off() < 0.05, "aligned (%.1f cm off)", room.Off() * 100);
+  room.Misreport(station, {0, 0.2, 0});
+  double tip = 0;
+  room.Run(300, [&](double, const Transform &x) { if (x.active) tip = std::max(tip, room.OffLevel(x)); });
+  Check(tip < 0.5, "the room is tipped by %.2f degrees at most", tip);
+  room.Misreport(station, {0, -0.2, 0});
+  room.Run(120, [](double, const Transform &) {});
+  Check(room.Off() >= 0 && room.Off() < 0.05, "%.1f cm off once it's right again", room.Off() * 100);
+}
+
+// The level the cameras found is still there after a restart
+void MovedThenRestarted(const Setup &setup, bool held, unsigned seed) {
+  Simulation room(setup, seed);
+  if (!room.ready()) return;
+  if (held) room.HoldRoom();
+  room.Run(150, [](double, const Transform &) {});
+  Check(room.Off() >= 0 && room.Off() < 0.05, "aligned (%.1f cm off)", room.Off() * 100);
+  room.Restart();
+  double worst = 0;
+  room.Run(45, [&](double, const Transform &) { worst = std::max(worst, room.Off()); });
+  if (setup.told) room.TellLevel();
+  room.Run(200, [&](double, const Transform &) { worst = std::max(worst, room.Off()); });
+  Check(worst < 0.05, "%.1f cm off at most after a restart", worst * 100);
+  Check(room.Off() >= 0, "aligned in the end");
 }
 
 const Setup kHome{"", 0, kUneven, 0, 1 / 30., 0.001, false, true, true};
@@ -674,6 +721,14 @@ std::vector<test::Case> test::AlignmentTests() {
   for (const Setup &setup : kPutUpAgain)
     for (int seed = 1; seed <= setup.seeds; seed++)
       cases.push_back({std::string("stations/") + setup.name + "-" + std::to_string(seed), [&setup, seed] { StationsMoved(setup, seed); }});
+  for (int seed = 1; seed <= 6; seed++) {
+    const std::string n = std::to_string(seed);
+    cases.push_back({"stations/one-wrong-" + n, [seed] { WrongStation(kUneven, 1, true, seed); }});
+    cases.push_back({"stations/one-wrong-of-three-" + n, [seed] { WrongStation(kCorner, seed % 2 + 1, true, seed); }});
+    cases.push_back({"stations/restart-" + n, [seed] { MovedThenRestarted(kPutUpAgain[0], false, seed); }});
+    cases.push_back({"stations/restart-held-" + n, [seed] { MovedThenRestarted(kPutUpAgain[0], true, seed); }});
+    cases.push_back({"stations/restart-no-level-" + n, [seed] { MovedThenRestarted(kPutUpAgain[3], false, seed); }});
+  }
   for (int seed : kTiedSeeds) cases.push_back({"alignment/tied-" + std::to_string(seed), [seed] { NeverWrong(kTied, seed); }});
   for (int seed : kSharedSeeds) cases.push_back({"alignment/shared-" + std::to_string(seed), [seed] { NeverWrong(kShared, seed); }});
   for (int seed = 1; seed <= 6; seed++) cases.push_back({"level/after-jumps-" + std::to_string(seed), [seed] { StaysLevel(seed); }});

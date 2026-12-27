@@ -17,6 +17,7 @@ using namespace gravity;
 namespace {
 
 V3 Unit(V3 v) { return v * (1 / norm(v)); }
+double Largest(V3 v) { return std::max({std::fabs(v.x), std::fabs(v.y), std::fabs(v.z)}); }
 
 // n x n (row-major) inverse by Gauss-Jordan; false when singular.
 bool Invert(std::vector<double> &A, int n) {
@@ -643,7 +644,7 @@ void GravityFilter::Report(double now) {
     last_fit_.held = held_;
   }
   for (auto &kv : f.off)
-    if (kv.second.sd <= kKeepSd && deg <= kKeepTilt && norm(kv.second.o) <= kKeepMost) {
+    if (kv.second.sd <= kKeepSd && deg <= kKeepTilt && Largest(kv.second.o) <= kKeepMost) {
       auto s = saved_.find(kv.first);
       if (s == saved_.end() || kv.second.sd < kOffsetBetter * s->second.sd ||
           norm(kv.second.o - s->second.o) > kOffsetMove) {
@@ -682,7 +683,7 @@ void GravityFilter::Load() {
     if (!o || !sd || sd->t != JVal::Num) continue;
     auto v = o->nums();
     if (v.size() != 3) continue;
-    if (norm(V3{v[0], v[1], v[2]}) > kKeepMost) continue;
+    if (Largest({v[0], v[1], v[2]}) > kKeepMost) continue;
     prior_[kv.first] = {{v[0], v[1], v[2]}, sd->n, wh && wh->t == JVal::Str ? wh->s : ""};
   }
   saved_ = prior_;

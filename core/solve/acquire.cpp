@@ -287,8 +287,14 @@ bool Solver::OneStation(const X4 &x, const std::vector<V3> &S, const std::vector
 
 bool Solver::OnLamp(const X4 &x, const Rays &r, std::string &which) const {
   std::vector<std::string> keys;
-  std::vector<V3> S, Z, P, Zq;
+  std::vector<V3> S, Z;
   Stations(keys, S, Z);
+  return OnLamp(x, keys, S, Z, r, which);
+}
+
+bool Solver::OnLamp(const X4 &x, const std::vector<std::string> &keys, const std::vector<V3> &S, const std::vector<V3> &Z, const Rays &r,
+                    std::string &which) const {
+  std::vector<V3> P, Zq;
   Predict(x, S, Z, P, Zq);
   std::vector<int> fit(S.size(), 0), big(S.size(), 0);
   for (size_t n = 0; n < r.size(); n++) {

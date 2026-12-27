@@ -50,7 +50,7 @@ constexpr double kMaxTilt = 30;        // 30 deg: largest tilt applied. A statio
 constexpr double kMaxGErr = 0.02;      // |G| within 2 % of g
 constexpr double kSigG = 0.05;         // 0.05 m/s^2: spread of |G| before data
 constexpr double kMovingSpin = 0.3;    // 0.3 rad/s: a window turning faster counts as moving
-// 0.3 m/s^2: larger offsets are neither written to gravity.json nor taken from it. They come from a room tilted against
+// 0.3 m/s^2 on an axis: larger offsets are neither written to gravity.json nor taken from it. They come from a room tilted against
 // what its source says, whose poses are bent; so do those found with a tilt over kKeepTilt (5 deg).
 constexpr double kKeepMost = 0.3, kKeepTilt = 5;
 constexpr double kSaveEvery = 300;     // 300 s: least time between two writes of gravity.json

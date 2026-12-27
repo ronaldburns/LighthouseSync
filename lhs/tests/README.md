@@ -35,8 +35,9 @@ it, what its cameras see, and a stand-in for SteamVR.
 | `devices/` | What OpenHouse says about its dongles and trackers, and which USB devices are lighthouse dongles |
 
 A **limit** in the output is something that's known not to work yet. It's shown each time and doesn't count as a failure.
-There is one now. With lamps in the room, a headset other than the Steam Frame can take them for base stations for a while
-(`lamps-quest-pro`).
+There are two now. With lamps in the room, a headset other than the Steam Frame can take them for base stations for a while
+(`lamps-quest-pro`). And if SteamVR's space is tilted by 2° or more and no tracker says so, the first alignment can be wrong for
+some seconds (`tilted-far`).
 
 ## What they don't test
 
