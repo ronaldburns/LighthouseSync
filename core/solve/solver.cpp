@@ -36,7 +36,7 @@ void Solver::Clear() {
   frames_.clear();
   has_x_ = has_anchor_ = has_acq_x_ = false;
   x_ = anchor_ = acq_x_ = X4{};
-  since_ = brk_ = last_acq_ = seen_ = last_id_ = last_layout_ = other_t_ = doubt_t_ = -1e18;
+  since_ = brk_ = last_acq_ = seen_ = last_id_ = last_layout_ = other_t_ = -1e18;
   id_said_.clear();
   stat_ = StepStat();
   has_stat_ = false;
@@ -197,7 +197,7 @@ void Solver::Move(double t, double yaw, V3 T) {
 }
 
 void Solver::Jump(double t, double yaw, V3 T, bool moved) {
-  last_ = {true, moved, t, yaw, T, other_, other_t_, doubt_t_};
+  last_ = {true, moved, t, yaw, T, other_, other_t_};
   std::vector<std::string> keys;
   std::vector<V3> S, Z;
   Stations(keys, S, Z);
@@ -214,11 +214,10 @@ void Solver::Jump(double t, double yaw, V3 T, bool moved) {
     keep(o);
   }
   other_t_ = t;
-  if (!moved) doubt_t_ = t;
 }
 
 void Solver::Nudge(double t, double yaw, V3 T) {
-  last_ = {true, true, t, yaw, T, other_, other_t_, doubt_t_};
+  last_ = {true, true, t, yaw, T, other_, other_t_};
   Move(t, yaw, T);
   for (Other &o : other_) o = {Moved(o.x, yaw, T), Raised(o.h, T.y)};
 }
@@ -228,7 +227,6 @@ bool Solver::TakeBack() {
   if (last_.moved) Move(last_.t, -last_.yaw, Ry(-last_.yaw) * last_.T * -1);
   other_ = last_.other;
   other_t_ = last_.other_t;
-  doubt_t_ = last_.doubt_t;
   last_.can = false;
   return true;
 }
@@ -238,7 +236,7 @@ bool Solver::Proven(double t, double yaw, V3 T) {
   std::vector<V3> S, Z, P, Zq, P0, Zq0;
   Stations(keys, S, Z);
   if (!has_x_ || S.empty()) return true;
-  const Rays r = Bright(GetRays(std::max({t - kProofSpan, doubt_t_, since_})));
+  const Rays r = Bright(GetRays(std::max(t - kProofSpan, since_)));
   Predict(x_, S, Z, P, Zq);
   Predict(Moved(x_, -yaw, Ry(-yaw) * T * -1), S, Z, P0, Zq0);
   int knew = 0, slid = 0;
@@ -267,7 +265,7 @@ void Solver::PoseBreak(double t) {
   held_h_.clear();  // how far the headset space moved up is unknown
   held_t_ = -1e18;
   for (Other &o : other_) o.h.clear();
-  other_t_ = doubt_t_ = t;
+  other_t_ = t;
   last_.can = false;
 }
 

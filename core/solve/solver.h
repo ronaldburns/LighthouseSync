@@ -203,13 +203,12 @@ class Solver {
   struct Other { X4 x{}; std::map<int, double> h; };
   std::vector<Other> other_;
   double other_t_ = -1e18;  // the last jump
-  double doubt_t_ = -1e18;  // the last one that likely didn't move the space: sightings before it don't prove anything later
   struct Last {
     bool can = false, moved = false;
     double t = 0, yaw = 0;
     V3 T;
     std::vector<Other> other;
-    double other_t = 0, doubt_t = 0;
+    double other_t = 0;
   } last_;  // the last Jump or Nudge and what was before it, for TakeBack
   int picks_ = 0;
   // The headset space moved by J: the rays and camera frames before t, the alignments held and the held heights go along.

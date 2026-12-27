@@ -133,9 +133,14 @@ class Simulation {
   }
   // its space turns and moves, once and for all
   void MoveSpace(double degrees, V3 by) { space_ = jump_ = {Ry(degrees / kDeg) * jump_.R, Ry(degrees / kDeg) * jump_.p + by}; }
+  // ...about base station i, which stays where the headset saw it
+  void TurnAbout(int i, double degrees) {
+    const V3 p = Seen({stations_[i].R, stations_[i].p}).p;
+    MoveSpace(degrees, p - Ry(degrees / kDeg) * p);
+  }
   // its tracking slides off by so much, with its cameras covered
-  void Slide(double seconds, V3 by) {
-    elsewhere_ = true;
+  void Slide(double seconds, V3 by, bool covered = true) {
+    elsewhere_ = covered;
     for (int i = 0; i < 100; i++) {
       jump_.p += by * .01;
       Run(seconds / 100, [](double, const Transform &) {});
@@ -494,6 +499,49 @@ void MovesThenCorrects(const Setup &setup, double rate, unsigned seed) {
   Check(wrong < 1, "a correction right after a jump: off for %.1f s", wrong);
 }
 
+// It loses its place with base stations in sight, which shows where it really is
+void SlidesInSight(unsigned seed) {
+  Simulation room(kHome, seed);
+  if (!room.ready()) return;
+  room.PosesAt(500);
+  room.Run(60, kNothing);
+  room.Slide(1, {.18, 0, -.18}, false);
+  room.Run(2.5, kNothing);
+  room.FindPlace();
+  room.Run(.3, kNothing);
+  const double wrong = Wrong(room, 20);
+  Check(wrong < .1, "its tracking slid away and back: off for %.1f s", wrong);
+}
+
+// Its space moves with nothing in sight, and many small corrections follow
+void MovesThenCreeps(unsigned seed) {
+  Simulation room(kHome, seed);
+  if (!room.ready()) return;
+  room.PosesAt(500);
+  room.Run(60, kNothing);
+  room.Cover(true);
+  room.Run(5, kNothing);
+  room.MoveSpace(5, {.3, 0, -.2});
+  for (int i = 0; i < 15; i++) room.Run(1, kNothing), room.MoveSpace(0, {.012, 0, .012});
+  room.Cover(false);
+  const double wrong = Wrong(room, 30);
+  Check(wrong < 5, "its space moved, and 15 corrections: off for %.1f s", wrong);
+}
+
+// Its space turns about a base station, whose light then fits before and after it
+void TurnsAboutStation(unsigned seed) {
+  Simulation room(kHome, seed);
+  if (!room.ready()) return;
+  room.PosesAt(500);
+  room.Run(60, kNothing);
+  room.Cover(true);
+  room.Run(5, kNothing);
+  room.TurnAbout((seed - 1) % 4, 4);
+  room.Cover(false);
+  const double wrong = Wrong(room, 30);
+  Check(wrong < 6, "its space turned about a base station: off for %.1f s", wrong);
+}
+
 // Everything that can happen to it, one after the other
 void Mixed(const Setup &setup, double rate, unsigned seed) {
   const bool frame = setup.headset == room::kSteamFrame;  // the others only see jumps of 5 cm and more
@@ -586,6 +634,9 @@ std::vector<test::Case> test::AlignmentTests() {
     cases.push_back({"comeback/moves-a-bit-unseen-" + std::to_string(seed), [seed] { MovesABitUnseen(kHome, 500, seed); }});
     cases.push_back({"comeback/moves-a-bit-unseen-quest-" + std::to_string(seed), [seed] { MovesABitUnseen(kQuestHome, 90, seed); }});
     cases.push_back({"comeback/lost-often-" + std::to_string(seed), [seed] { LostOften(seed); }});
+    cases.push_back({"comeback/slides-in-sight-" + std::to_string(seed), [seed] { SlidesInSight(seed); }});
+    cases.push_back({"comeback/moves-then-creeps-" + std::to_string(seed), [seed] { MovesThenCreeps(seed); }});
+    cases.push_back({"comeback/turns-about-station-" + std::to_string(seed), [seed] { TurnsAboutStation(seed); }});
     cases.push_back({"comeback/moves-then-corrects-" + std::to_string(seed), [seed] { MovesThenCorrects(kHome, 500, seed); }});
     cases.push_back({"comeback/moves-then-corrects-quest-" + std::to_string(seed), [seed] { MovesThenCorrects(kQuestHome, 90, seed); }});
     cases.push_back({"mixed/frame-" + std::to_string(seed), [seed] { Mixed(kHome, 500, seed); }});
