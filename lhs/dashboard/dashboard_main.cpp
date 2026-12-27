@@ -4,7 +4,7 @@
 // The pages are ui.cpp's, drawn by Dear ImGui into pixels on the CPU (swr.cpp): one ImGui context for the window and one
 // for the SteamVR page, sharing the fonts. The Steam Frame's panel draws its own page; panel_link.h only hears its
 // updater.
-//   QuestLHSync.exe --preview <dir> [locked|acquiring|searching|stale|copied|headset|openhouse] [width height scale]   sample pages
+//   QuestLHSync.exe --preview <dir> [locked|acquiring|searching|stale|copied|headset|openhouse|crowd|plain] [width height scale]   sample pages
 //   QuestLHSync.exe --icon <file.png> [size]                     the icon (lhs/make_icon.py makes lhs/icon.ico)
 //   QuestLHSync.exe --selftest <file.txt>     checks what it can without showing anything or touching SteamVR
 #include <windows.h>
@@ -38,6 +38,7 @@
 #include "usb_dongles.h"
 #include "panel_link.h"
 #include "preview.h"
+#include "steamvr_models.h"
 #include "swr.h"
 #include "theme.h"
 #include "ui.h"
@@ -400,7 +401,7 @@ struct App : Actions {
   bool managed = false;  // started while SteamVR runs: lives as long as it, and closing only hides the window
   bool quit = false, mouse_in = false;
   ImGuiMouseCursor cursor = ImGuiMouseCursor_Arrow;
-  double desk_input = -1, vr_input = -1, desk_drawn = -1, vr_drawn = -1;
+  double desk_input = -1, vr_input = -1, vr_scrolled = -1, desk_drawn = -1, vr_drawn = -1;
 
   Mapped<QlhsStatus> shm{QLHS_SHM_NAME};
   Mapped<LhsExtra> xshm{LHS_SHM_NAME};
@@ -415,6 +416,7 @@ struct App : Actions {
   double req_at = 0;
 
   bool server_up = false, vr_up = false;
+  SteamVrModels models;
   double vr_retry = 0, devices_at = -1, server_at = -1;
   bool devices_refresh = true;
   struct Cached {
@@ -630,6 +632,7 @@ struct App : Actions {
 
   void StopVr() {
     if (!vr_up) return;
+    models.Stop(vr::VRRenderModels());
     vr::VR_Shutdown();
     page.Release();
     vr_up = false;
@@ -660,7 +663,8 @@ struct App : Actions {
       float mx = ev.data.mouse.x, my = kVrH - ev.data.mouse.y;  // overlay mouse y is from the bottom
       switch (ev.eventType) {
         case vr::VREvent_MouseMove:
-          io.AddMousePosEvent(mx, my);
+          // not while the thumbstick scrolls: Dear ImGui takes only one of the two each frame, and falls behind
+          if (m.now - vr_scrolled > 0.1) io.AddMousePosEvent(mx, my);
           vr_input = m.now;
           break;
         case vr::VREvent_MouseButtonDown:
@@ -672,11 +676,13 @@ struct App : Actions {
           break;
         case vr::VREvent_ScrollSmooth:
           io.AddMouseWheelEvent(ev.data.scroll.xdelta, ev.data.scroll.ydelta);
-          vr_input = m.now;
+          vr_input = vr_scrolled = m.now;
           break;
         case vr::VREvent_FocusLeave:
         case vr::VREvent_OverlayHidden:
           io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+          io.AddMouseButtonEvent(0, false);  // its release may never come
+          io.AddMouseButtonEvent(1, false);
           vr_input = m.now;
           break;
         case vr::VREvent_OverlayShown: vr_drawn = -1; break;
@@ -699,6 +705,7 @@ struct App : Actions {
     Device d;
     d.serial = Prop(i, vr::Prop_SerialNumber_String);
     d.model = Prop(i, vr::Prop_ModelNumber_String);
+    d.shape = Prop(i, vr::Prop_RenderModelName_String);
     d.lighthouse = Prop(i, vr::Prop_TrackingSystemName_String) == "lighthouse";
     if (d.lighthouse) {
       d.driver = Prop(i, vr::Prop_DriverVersion_String);
@@ -734,6 +741,17 @@ struct App : Actions {
       d.charging = s->GetBoolTrackedDeviceProperty(i, vr::Prop_DeviceIsCharging_Bool, &e) && !e;
     }
     return d;
+  }
+
+  // the 3D models of the devices there are, while the page that draws them is on screen
+  void LoadModels() {
+    std::vector<std::string> names;
+    for (const Device &d : m.devices) {
+      auto own = m.shapes.find(d.shape);
+      if (!d.shape.empty() && own == m.shapes.end()) names.push_back(d.shape);
+      else if (d.kind == kDevHmd && (d.shape.empty() || !own->second)) names.push_back("generic_hmd");
+    }
+    models.Load(vr::VRRenderModels(), names, m.now, m.shapes);
   }
 
   // how steadily each lighthouse device tracks
@@ -805,7 +823,7 @@ struct App : Actions {
   }
 
   // ---- drawing
-  ImGuiContext *MakeContext() {
+  ImGuiContext *MakeContext(bool vr = false) {
     ImGuiContext *c = ImGui::CreateContext(atlas);
     ImGui::SetCurrentContext(c);
     ImGuiIO &io = ImGui::GetIO();
@@ -816,6 +834,7 @@ struct App : Actions {
     io.ConfigErrorRecoveryEnableAssert = false;
     io.ConfigErrorRecoveryEnableTooltip = false;
     io.ConfigDebugHighlightIdConflicts = false;
+    if (vr) io.MouseDoubleClickTime = 0.5f, io.MouseDoubleClickMaxDist = 40;  // a laser pointer isn't as steady as a mouse
     ImGuiPlatformIO &pio = ImGui::GetPlatformIO();
     pio.Platform_GetClipboardTextFn = ImGuiGetClipboard;
     pio.Platform_SetClipboardTextFn = ImGuiSetClipboard;
@@ -1081,7 +1100,7 @@ struct App : Actions {
 
     atlas = IM_NEW(ImFontAtlas)();
     ui::LoadFonts(atlas);
-    vr_ctx = MakeContext();
+    vr_ctx = MakeContext(true);
     desk_ctx = MakeContext();
     vr_view.vr = true;
     icon = ui::IconImage(desk_ctx, atlas, 256);
@@ -1121,6 +1140,7 @@ struct App : Actions {
         devices_at = m.now;
         ReadDevices();
       }
+      if (vr_up && tracking_shown) LoadModels();
       if (m.now - log_at >= 1) {
         log_at = m.now;
         log.Poll(m.log);
@@ -1207,7 +1227,7 @@ int SelfTest(App &app, HINSTANCE inst, const std::string &out) {
   app.log.path = app.driver_dir + L"\\lhsync.log";
   app.atlas = IM_NEW(ImFontAtlas)();
   ui::LoadFonts(app.atlas);
-  app.vr_ctx = app.MakeContext();
+  app.vr_ctx = app.MakeContext(true);
   app.desk_ctx = app.MakeContext();
   app.vr_view.vr = true;
   app.icon = ui::IconImage(app.desk_ctx, app.atlas, 256);

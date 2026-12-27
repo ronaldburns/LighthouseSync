@@ -162,6 +162,12 @@ float Widths(std::initializer_list<const char *> labels) {
 
 void Gap(float h) { ImGui::Dummy(ImVec2(0, S(h))); }
 
+void DrawSmall(ImDrawList *dl, ImVec2 p, ImU32 c, const char *s) {
+  ImGui::PushFont(g_fonts.body, kSmall);
+  dl->AddText(ImVec2(IM_TRUNC(p.x), IM_TRUNC(p.y)), ImGui::GetColorU32(c), s);
+  ImGui::PopFont();
+}
+
 // a command to copy, in a box with a Copy button
 void CodeLine(const std::string &code, Actions &a) {
   float w = InnerWidth(), bw = ButtonWidth("Copy"), pad = S(12);
@@ -629,25 +635,188 @@ const char *KindName(int k) {
   }
 }
 
-ImVec2 Flat(const float *p, bool top) { return top ? ImVec2(p[0], p[2]) : ImVec2(p[0], -p[1]); }
-
-// what a picture has to show, in metres
-ImRect Shown(const Model &m, bool top) {
-  ImRect r(-1.5f, top ? -1.5f : -2.2f, 1.5f, top ? 1.5f : 0.2f);
+// the part of the room the pictures show
+room::Box Shown(const Model &m) {
+  room::Box b{{-1.5f, 0, -1.5f}, {1.5f, 2.2f, 1.5f}};
   if (m.have_play_area)
-    for (auto &c : m.play_area) r.Add(Flat(c, top));
-  for (const Device &d : m.devices) r.Add(Flat(d.p, top));
-  return r;
+    for (auto &c : m.play_area) b.Add({c[0], c[1], c[2]});
+  for (const Device &d : m.devices) b.Add({d.p[0], d.p[1], d.p[2]});
+  return b;
+}
+
+// Names next to what they're for, wherever they fit and are clearly its own; the list on the right has them all.
+// at, taken: x0 y0 x1 y1 on screen
+struct Tag { ImVec4 at; const char *text; ImU32 col; int prio; };
+
+void Names(ImDrawList *dl, std::vector<Tag> &tags, std::vector<ImVec4> &taken, ImVec2 o, ImVec2 e) {
+  std::stable_sort(tags.begin(), tags.end(), [](const Tag &x, const Tag &y) { return x.prio < y.prio; });
+  ImGui::PushFont(g_fonts.body, kSmall);
+  for (const Tag &t : tags) {
+    ImVec2 ts = ImGui::CalcTextSize(t.text), c((t.at.x + t.at.z) * 0.5f, (t.at.y + t.at.w) * 0.5f);
+    float g = S(3);
+    ImVec2 spots[4] = {ImVec2(c.x - ts.x * 0.5f, t.at.w + g), ImVec2(c.x - ts.x * 0.5f, t.at.y - g - ts.y),
+                       ImVec2(t.at.z + g, c.y - ts.y * 0.5f), ImVec2(t.at.x - g - ts.x, c.y - ts.y * 0.5f)};
+    for (ImVec2 sp : spots) {
+      ImVec4 r(sp.x - S(2), sp.y, sp.x + ts.x + S(2), sp.y + ts.y);
+      if (r.x < o.x + S(4) || r.z > e.x - S(4) || r.y < o.y + S(4) || r.w > e.y - S(30)) continue;
+      bool hit = false;
+      for (const ImVec4 &k : taken) {
+        const float away = memcmp(&k, &t.at, sizeof k) ? S(5) : 0;  // from what isn't its own
+        if (r.x - away < k.z && k.x < r.z + away && r.y - away < k.w && k.y < r.w + away) { hit = true; break; }
+      }
+      if (hit) continue;
+      dl->AddRectFilled(ImVec2(r.x, r.y), ImVec2(r.z, r.w), ImGui::GetColorU32(Alpha(col::card, 0.7f)), S(3));
+      dl->AddText(ImVec2(IM_TRUNC(sp.x), IM_TRUNC(sp.y)), ImGui::GetColorU32(t.col), t.text);
+      taken.push_back(r);
+      break;
+    }
+  }
+  ImGui::PopFont();
+}
+
+const char *NameOf(const Device &d) { return d.kind == kDevHmd ? "Headset" : d.serial.empty() ? KindName(d.kind) : d.serial.c_str(); }
+ImU32 NameColor(const Device &d) { return !d.tracking ? col::faint : d.kind == kDevHmd ? col::text : col::dim; }
+int NamePrio(const Device &d) { return d.kind == kDevHmd ? 0 : d.kind == kDevStation ? 1 : 2; }
+
+bool SmallButton(const char *label) {
+  ImVec2 ts = Measure(label, g_fonts.medium, kSmall), size(ts.x + S(20), S(26));
+  bool pressed = ImGui::InvisibleButton(label, size), hov = ImGui::IsItemHovered();
+  ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+  ImDrawList *dl = ImGui::GetWindowDrawList();
+  dl->AddRectFilled(a, b, ImGui::GetColorU32(Alpha(hov ? col::raised_hi : col::raised, 0.85f)), S(6));
+  ImGui::PushFont(g_fonts.medium, kSmall);
+  dl->AddText(ImVec2(IM_TRUNC(a.x + S(10)), IM_TRUNC(a.y + (size.y - ts.y) * 0.5f)), ImGui::GetColorU32(hov ? col::text : col::dim), label);
+  ImGui::PopFont();
+  if (hov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+  return pressed;
+}
+
+void TurnTo(View &v, float yaw, float up) {
+  v.turn_to = room::Turn{yaw, up};
+  v.turn_to.yaw += 360 * roundf((v.turn.yaw - yaw) / 360);  // the short way
+}
+
+// the room in 3D: a drag turns it, the wheel zooms to what's under the pointer, a double click goes back to the start
+void Room3D(const Model &m, View &v, ImVec2 o, ImVec2 e) {
+  ImGuiIO &io = ImGui::GetIO();
+  o = ImVec2(IM_TRUNC(o.x), IM_TRUNC(o.y));
+  const int w = std::max(16, (int)(e.x - o.x)), h = std::max(16, (int)(e.y - o.y));
+  e = ImVec2(o.x + w, o.y + h);
+  ImGui::SetCursorScreenPos(o);
+  ImGui::SetNextItemAllowOverlap();
+  ImGui::InvisibleButton("room", ImVec2((float)w, (float)h));
+  const bool held = ImGui::IsItemActive(), hov = ImGui::IsItemHovered();
+  const bool over = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && ImGui::IsMouseHoveringRect(o, e);
+  if (over || held) ImGui::SetKeyOwner(ImGuiKey_MouseWheelY, ImGui::GetItemID());  // the page doesn't scroll
+  if (hov || held) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+
+  // The part of the room it shows is in steps of 25 cm and changes smoothly, so the picture stays calm while devices
+  // move. It grows at once, and gets smaller when a device that flew off has been back for a while
+  room::Box now = Shown(m);
+  now.lo = {floorf(now.lo.x * 4) / 4, floorf(now.lo.y * 4) / 4, floorf(now.lo.z * 4) / 4};
+  now.hi = {ceilf(now.hi.x * 4) / 4, ceilf(now.hi.y * 4) / 4, ceilf(now.hi.z * 4) / 4};
+  const float dt = io.DeltaTime, soon = 1 - expf(-6 * dt);
+  const bool again = hov && ImGui::IsMouseDoubleClicked(0);
+  if (again) TurnTo(v, room::Turn().yaw, room::Turn().up);
+  const room::Vec less = (now.lo - v.shown_to.lo) + (v.shown_to.hi - now.hi);
+  v.too_big = std::max({less.x, less.y, less.z}) > 1 ? v.too_big + dt : 0;
+  if (v.shown_to.lo.x > v.shown_to.hi.x) v.shown = v.shown_to = now;
+  else if (again || v.too_big > 3) v.shown_to = now;
+  else v.shown_to.Add(now.lo), v.shown_to.Add(now.hi);
+  v.shown.lo = v.shown.lo + (v.shown_to.lo - v.shown.lo) * soon;
+  v.shown.hi = v.shown.hi + (v.shown_to.hi - v.shown.hi) * soon;
+  if (room::Len(v.shown.lo - v.shown_to.lo) + room::Len(v.shown.hi - v.shown_to.hi) < 0.004f) v.shown = v.shown_to;
+
+  if (held && io.MouseClickedLastCount[0] < 2 && (io.MouseDelta.x != 0 || io.MouseDelta.y != 0)) {
+    const float deg = 0.4f / S(1);
+    v.turn.yaw -= io.MouseDelta.x * deg;
+    v.turn.up += io.MouseDelta.y * deg;
+    room::Limit(v.turn);
+    v.turn_to.yaw = v.turn.yaw, v.turn_to.up = v.turn.up;
+  }
+  const float f = room::Focal((float)w, (float)h);
+  const room::Fit want = room::FitBox(v.shown, v.turn_to, f, S(34), S(50), w - S(34), h - S(48));
+  if (v.fit_w != w || v.fit_h != h) v.fit = want, v.fit_w = (float)w, v.fit_h = (float)h;
+  v.fit = {v.fit.away + (want.away - v.fit.away) * soon, v.fit.x + (want.x - v.fit.x) * soon, v.fit.y + (want.y - v.fit.y) * soon};
+  if (fabsf(want.away - v.fit.away) < 0.002f && fabsf(want.x - v.fit.x) + fabsf(want.y - v.fit.y) < 0.2f) v.fit = want;
+  if (over && io.MouseWheel != 0) {
+    const room::Eye eye = room::Look(v.shown, v.turn, v.fit, f);
+    const ImVec2 at(io.MousePos.x - o.x, io.MousePos.y - o.y);
+    const float away = eye.See(v.shown.Mid() + v.turn.off).z;
+    room::Vec q = eye.at + (eye.fwd + eye.right * ((at.x - eye.cx) / eye.f) + eye.up * ((eye.cy - at.y) / eye.f)) * away;
+    float best = S(46);
+    for (const Device &d : m.devices) {
+      const room::Vec p{d.p[0], d.p[1], d.p[2]}, s = eye.See(p);
+      if (s.z < room::kNear) continue;
+      const float far_off = hypotf(eye.Put(s).x - at.x, eye.Put(s).y - at.y);
+      if (far_off < best) best = far_off, q = p;
+    }
+    const float wheel = v.vr ? std::clamp(io.MouseWheel, -8 * dt, 8 * dt) : io.MouseWheel;  // a thumbstick never stops
+    v.turn_to = room::Zoom(v.shown, v.turn_to, powf(1.2f, wheel), q);
+  }
+  room::Ease(v.turn, v.turn_to, dt);
+
+  const room::Eye eye = room::Look(v.shown, v.turn, v.fit, f);
+  room::Scene s;
+  s.box = v.shown;
+  const float big = std::clamp(std::min(w, h) / S(520), 0.65f, 1.3f);
+  s.have_area = m.have_play_area;
+  for (int i = 0; i < 4 && m.have_play_area; i++) s.area[i] = {m.play_area[i][0], m.play_area[i][1], m.play_area[i][2]};
+  for (const Device &d : m.devices) {
+    room::Thing t;
+    t.mesh = ShapeOf(m, d);
+    t.at = {d.p[0], d.p[1], d.p[2]};
+    for (int i = 0; i < 9; i++) t.R[i] = d.R[i];
+    t.least = big * S(d.kind == kDevHmd ? 54.f : d.kind == kDevController ? 42.f : d.kind == kDevStation ? 31.f : 29.f);
+    t.on = d.tracking;
+    t.light = d.kind == kDevStation;
+    s.things.push_back(t);
+  }
+  const swr::Image &img = v.picture.Draw(s, eye, w, h, S(1), S(10));
+  ImDrawList *dl = ImGui::GetWindowDrawList();
+  dl->AddImage((ImTextureID)(intptr_t)&img, o, e);
+  dl->AddRect(o, e, ImGui::GetColorU32(Alpha(col::line, 0.55f)), S(10), 0, S(1));
+
+  std::vector<ImVec4> taken;
+  ImGui::SetCursorScreenPos(ImVec2(o.x + S(12), o.y + S(12)));
+  if (SmallButton("From above")) TurnTo(v, 0, 90);
+  taken.push_back(ImVec4(o.x, o.y, ImGui::GetItemRectMax().x, ImGui::GetItemRectMax().y));
+  ImGui::SameLine(0, S(6));
+  if (SmallButton("From the front")) TurnTo(v, 0, 0);
+  taken.push_back(ImVec4(o.x, o.y, ImGui::GetItemRectMax().x, ImGui::GetItemRectMax().y));
+
+  dl->PushClipRect(ImVec2(o.x + S(1), o.y + S(1)), ImVec2(e.x - S(1), e.y - S(1)), true);
+  std::vector<Tag> tags;
+  std::vector<int> order;
+  for (int i = 0; i < (int)s.things.size(); i++)
+    if (s.things[i].x1 > s.things[i].x0 && s.things[i].y1 > s.things[i].y0) order.push_back(i);
+  std::sort(order.begin(), order.end(), [&](int a, int b) { return s.things[a].away < s.things[b].away; });
+  for (int i : order) {
+    const room::Thing &t = s.things[i];
+    const Device &d = m.devices[i];
+    const ImVec4 at(o.x + t.x0, o.y + t.y0, o.x + t.x1, o.y + t.y1);
+    taken.push_back(at);
+    tags.push_back({at, NameOf(d), NameColor(d), NamePrio(d)});
+  }
+  Names(dl, tags, taken, o, e);
+  ImGui::PushFont(g_fonts.body, kSmall);
+  const char *hint = "Drag to turn, scroll to zoom", *grid = "Squares of 1 m";
+  const ImVec2 hs = ImGui::CalcTextSize(hint), gs = ImGui::CalcTextSize(grid);
+  const float y = e.y - S(18) - hs.y * 0.5f;
+  dl->AddText(ImVec2(e.x - S(16) - hs.x, y), ImGui::GetColorU32(col::faint), hint);
+  if (hs.x + gs.x + S(48) < w) dl->AddText(ImVec2(o.x + S(16), y), ImGui::GetColorU32(col::faint), grid);
+  ImGui::PopFont();
+  dl->PopClipRect();
 }
 
 // the room from above or from the front, from o to e on screen, with mid in its middle and scale pixels per metre
-void RoomPicture(const Model &m, bool top, const char *title, ImVec2 o, ImVec2 e, ImVec2 mid, float scale) {
+void RoomPicture(const Model &m, bool top, ImVec2 o, ImVec2 e, ImVec2 mid, float scale) {
   ImDrawList *dl = ImGui::GetWindowDrawList();
   dl->AddRectFilled(o, e, ImGui::GetColorU32(col::card), S(10));
   dl->AddRect(o, e, ImGui::GetColorU32(Alpha(col::line, 0.55f)), S(10), 0, S(1));
   dl->PushClipRect(ImVec2(o.x + S(1), o.y + S(1)), ImVec2(e.x - S(1), e.y - S(1)), true);
 
-  auto P = [&](const float *p) { return Flat(p, top); };
+  auto P = [&](const float *p) { return top ? ImVec2(p[0], p[2]) : ImVec2(p[0], -p[1]); };
   ImVec2 cen((o.x + e.x) * 0.5f, (o.y + e.y) * 0.5f);
   auto Scr = [&](ImVec2 w) { return ImVec2(cen.x + (w.x - mid.x) * scale, cen.y + (w.y - mid.y) * scale); };
   auto World = [&](ImVec2 s) { return ImVec2(mid.x + (s.x - cen.x) / scale, mid.y + (s.y - cen.y) / scale); };
@@ -695,11 +864,14 @@ void RoomPicture(const Model &m, bool top, const char *title, ImVec2 o, ImVec2 e
     for (ImVec2 q : e) dl->AddLine(c, q, ImGui::GetColorU32(Alpha(tone, 0.16f)), S(1));
   }
 
-  // the markers, then their names wherever they fit without covering another; the list on the right has them all
-  struct Tag { ImVec2 at; float r; std::string text; ImU32 col; int prio; };
+  // the markers, then their names
   std::vector<Tag> tags;
-  std::vector<ImVec4> taken;  // x0 y0 x1 y1 on screen
+  std::vector<ImVec4> taken;
   auto mark = [&](ImVec2 c, float r) { taken.push_back(ImVec4(c.x - r, c.y - r, c.x + r, c.y + r)); };
+  auto tag = [&](const Device &d, ImVec2 c, float r) {
+    mark(c, r);
+    tags.push_back({taken.back(), NameOf(d), NameColor(d), NamePrio(d)});
+  };
   auto facing = [&](const Device &d, ImVec2 c) {
     float f3[3] = {d.p[0] - d.R[2] * 0.3f, d.p[1] - d.R[5] * 0.3f, d.p[2] - d.R[8] * 0.3f};
     ImVec2 fdir = Scr(P(f3)), dir(fdir.x - c.x, fdir.y - c.y);
@@ -718,14 +890,12 @@ void RoomPicture(const Model &m, bool top, const char *title, ImVec2 o, ImVec2 e
       dl->AddConvexPolyFilled(q, 4, ImGui::GetColorU32(d.tracking ? col::raised_hi : col::raised));
       dl->AddPolyline(q, 4, ImGui::GetColorU32(tone), ImDrawFlags_Closed, S(1.5f));
       dl->AddLine(q[0], q[1], ImGui::GetColorU32(d.tracking ? col::accent : col::faint), S(3));  // its lens side
-      mark(c, hs * 1.42f);
-      tags.push_back({c, hs * 1.42f, d.serial, d.tracking ? col::dim : col::faint, 1});
+      tag(d, c, hs * 1.42f);
     } else if (d.kind != kDevHmd) {
       ImVec2 c = Scr(P(d.p));
       float rr = S(5.5f);
       dl->AddCircleFilled(c, rr, ImGui::GetColorU32(d.tracking ? col::good : col::faint), 20);
-      mark(c, rr);
-      tags.push_back({c, rr, d.serial.empty() ? KindName(d.kind) : d.serial, d.tracking ? col::dim : col::faint, 2});
+      tag(d, c, rr);
     }
   }
   for (const Device &d : m.devices) {  // the headset on top
@@ -740,37 +910,13 @@ void RoomPicture(const Model &m, bool top, const char *title, ImVec2 o, ImVec2 e
       dl->AddLine(ImVec2(c.x + dir.x * rr, c.y + dir.y * rr), tip, ImGui::GetColorU32(tone), S(2.5f));
       mark(ImVec2((c.x + tip.x) * 0.5f, (c.y + tip.y) * 0.5f), S(8));
     }
-    mark(c, rr + S(2));
-    tags.push_back({c, rr + S(2), "Headset", d.tracking ? col::text : col::faint, 0});
+    tag(d, c, rr + S(2));
   }
-  std::stable_sort(tags.begin(), tags.end(), [](const Tag &x, const Tag &y) { return x.prio < y.prio; });
-  ImGui::PushFont(g_fonts.body, kSmall);
-  auto name = [&](ImVec2 at, ImVec4 r, ImU32 c, const char *s) {
-    dl->AddRectFilled(ImVec2(r.x, r.y), ImVec2(r.z, r.w), ImGui::GetColorU32(Alpha(col::card, 0.7f)), S(3));
-    dl->AddText(ImVec2(IM_TRUNC(at.x), IM_TRUNC(at.y)), ImGui::GetColorU32(c), s);
-    taken.push_back(r);
-  };
-  if (*title) {
-    ImVec2 at(o.x + S(16), o.y + S(12)), ts = ImGui::CalcTextSize(title);
-    name(at, ImVec4(at.x - S(2), at.y, at.x + ts.x + S(2), at.y + ts.y), col::dim, title);
-  }
-  for (const Tag &t : tags) {
-    ImVec2 ts = ImGui::CalcTextSize(t.text.c_str());
-    float g = S(5);
-    ImVec2 spots[4] = {ImVec2(t.at.x - ts.x * 0.5f, t.at.y + t.r + g), ImVec2(t.at.x - ts.x * 0.5f, t.at.y - t.r - g - ts.y),
-                       ImVec2(t.at.x + t.r + g, t.at.y - ts.y * 0.5f), ImVec2(t.at.x - t.r - g - ts.x, t.at.y - ts.y * 0.5f)};
-    for (ImVec2 sp : spots) {
-      ImVec4 r(sp.x - S(2), sp.y, sp.x + ts.x + S(2), sp.y + ts.y);
-      if (r.x < o.x + S(4) || r.z > e.x - S(4) || r.y < o.y + S(4) || r.w > e.y - S(30)) continue;
-      bool hit = false;
-      for (const ImVec4 &k : taken)
-        if (r.x < k.z && k.x < r.z && r.y < k.w && k.y < r.w) { hit = true; break; }
-      if (hit) continue;
-      name(sp, r, t.col, t.text.c_str());
-      break;
-    }
-  }
-  ImGui::PopFont();
+  const char *title = top ? "From above" : "From the front";
+  const ImVec2 ts = Measure(title, g_fonts.body, kSmall), tp(o.x + S(16), o.y + S(12));
+  DrawSmall(dl, tp, col::dim, title);
+  taken.push_back(ImVec4(tp.x, tp.y, tp.x + ts.x, tp.y + ts.y));
+  Names(dl, tags, taken, o, e);
   // scale and orientation
   {
     ImVec2 b(o.x + S(16), e.y - S(18));
@@ -788,11 +934,11 @@ void RoomPicture(const Model &m, bool top, const char *title, ImVec2 o, ImVec2 e
 }
 
 void PageTracking(Model &m, View &v, Actions &) {
-  static const char *views[] = {"Both", "From above", "From the front"};
+  static const char *views[] = {"3D", "Above and front"};
   float sw = 0;
   for (const char *s : views) sw += Measure(s, g_fonts.medium, kBody).x + S(24);
   Row r = TitleBegin("Tracking view", sw + S(6));
-  Segmented("view", &v.track_view, views, 3);
+  Segmented("view", &v.track_view, views, 2);
   TitleEnd(r);
   if (!m.vr) {
     Notice("The tracking view shows SteamVR's devices once SteamVR has a headset.", col::accent);
@@ -804,25 +950,26 @@ void PageTracking(Model &m, View &v, Actions &) {
   ImVec2 o = ImGui::GetCursorScreenPos();
   const bool under = W < S(540);  // no room for the list on the right
   if (under) lw = W;
-  float cw = under ? W : W - lw - gap, pad = S(44);
-  const bool both = v.track_view == 0, draw[2] = {v.track_view != 2, v.track_view != 1};
-  ImRect in[2] = {Shown(m, true), Shown(m, false)}, at[2];
-  at[0] = at[1] = ImRect(o, ImVec2(o.x + cw, o.y + H));
-  if (both && cw > H * 1.25f) {
-    at[0].Max.x = IM_TRUNC(o.x + (cw - gap) * 0.5f);
-    at[1].Min.x = at[0].Max.x + gap;
-  } else if (both) {
-    float a = in[0].GetHeight(), b = in[1].GetHeight();
-    at[0].Max.y = IM_TRUNC(o.y + pad * 2 + (H - gap - pad * 4) * a / (a + b));
-    at[1].Min.y = at[0].Max.y + gap;
+  float cw = under ? W : W - lw - gap;
+  const ImVec2 e(o.x + cw, o.y + H);
+  if (v.track_view == 0) {
+    Room3D(m, v, o, e);
+  } else {
+    const room::Box b = Shown(m);
+    const float pad = S(44), wide = b.hi.x - b.lo.x, deep = b.hi.z - b.lo.z, under_floor = std::max(0.2f, -b.lo.y), high = b.hi.y + under_floor;
+    ImVec2 e0 = e, o1 = o;
+    if (cw > H * 1.25f) {
+      e0.x = IM_TRUNC(o.x + (cw - gap) * 0.5f);
+      o1.x = e0.x + gap;
+    } else {
+      e0.y = IM_TRUNC(o.y + pad * 2 + (H - gap - pad * 4) * deep / (deep + high));
+      o1.y = e0.y + gap;
+    }
+    const float scale = std::min({(e0.x - o.x - pad * 2) / wide, (e0.y - o.y - pad * 2) / deep, (e.x - o1.x - pad * 2) / wide, (e.y - o1.y - pad * 2) / high});
+    const room::Vec mid = b.Mid();
+    RoomPicture(m, true, o, e0, ImVec2(mid.x, mid.z), scale);
+    RoomPicture(m, false, o1, e, ImVec2(mid.x, (under_floor - b.hi.y) * 0.5f), scale);
   }
-  float scale = 1e9f;
-  for (int i = 0; i < 2; i++)
-    if (draw[i])
-      scale = std::min({scale, (at[i].GetWidth() - pad * 2) / in[i].GetWidth(), (at[i].GetHeight() - pad * 2) / in[i].GetHeight()});
-  for (int i = 0; i < 2; i++)
-    if (draw[i])
-      RoomPicture(m, i == 0, both ? views[i + 1] : "", at[i].Min, at[i].Max, in[i].GetCenter(), scale);
 
   // the devices, listed
   ImGui::SetCursorScreenPos(under ? ImVec2(o.x, o.y + H + gap) : ImVec2(o.x + cw + gap, o.y));
@@ -1819,12 +1966,6 @@ void DrawSpeck(ImDrawList *dl, ImVec2 q, ImU32 c, float a) {
   dl->AddRectFilled(ImVec2(q.x - r, q.y - r), ImVec2(q.x + r, q.y + r), ImGui::GetColorU32(Alpha(c, a)));
 }
 
-void DrawSmall(ImDrawList *dl, ImVec2 p, ImU32 c, const char *s) {
-  ImGui::PushFont(g_fonts.body, kSmall);
-  dl->AddText(ImVec2(IM_TRUNC(p.x), IM_TRUNC(p.y)), ImGui::GetColorU32(c), s);
-  ImGui::PopFont();
-}
-
 // s beside q (below it when there's room), kept inside lo..hi
 void DrawLabel(ImDrawList *dl, ImVec2 q, float away, ImVec2 lo, ImVec2 hi, ImU32 c, const char *s) {
   ImVec2 ts = Measure(s, g_fonts.body, kSmall);
@@ -2355,6 +2496,13 @@ bool ValidRepo(const char *s) {
     if (!isalnum((unsigned char)*p) && *p != '-' && *p != '_' && *p != '.') return false;
   }
   return slash == 1;
+}
+
+const room::Mesh *ShapeOf(const Model &m, const Device &d) {
+  auto own = m.shapes.find(d.shape), headset = m.shapes.find("generic_hmd");
+  if (own != m.shapes.end() && own->second) return own->second.get();
+  if (d.kind == kDevHmd && headset != m.shapes.end() && headset->second) return headset->second.get();
+  return room::Plain(d.kind == kDevHmd ? room::kPlainHeadset : d.kind == kDevStation ? room::kPlainStation : d.kind == kDevController ? room::kPlainController : room::kPlainTracker).get();
 }
 
 void Draw(Model &m, View &v, Actions &a) {

@@ -29,6 +29,7 @@ it, what its cameras see, and a stand-in for SteamVR.
 | `installer/` | The Steam Frame's installer app: what it says, what it runs, and that it runs nothing that doesn't match its checksum. And its updates, on a made-up headset, starting from 1.28.6's own updater |
 | `poses/` | The whole driver as SteamVR loads it, in real time: where a tracker ends up when SteamVR turns its space or the headset jumps, far or a little, and that a headset tracked by base stations is left alone |
 | `recording/` | A session is recorded, then replayed, and gives the right alignment. And what 1.28 had learned about a headset is taken over |
+| `tracking-view/` | The room in 3D: that things are drawn where they are and the nearer one in front, that everything is in the picture, what the pointer and the wheel do, and SteamVR's 3D models: loading them, thinning them out, and doing without |
 | `devices/` | What OpenHouse says about its dongles and trackers, and which USB devices are lighthouse dongles |
 
 A **limit** in the output is something that's known not to work yet. It's shown each time and doesn't count as a failure.

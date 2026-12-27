@@ -10,6 +10,7 @@
 #include <algorithm>
 
 #include "imgui.h"
+#include "model_files.h"
 #include "openhouse_link.h"
 #include "swr.h"
 #include "theme.h"
@@ -161,13 +162,32 @@ Model Sample(const char *kind) {
     d.lighthouse = kind != kDevHmd;
     m.devices.push_back(d);
   };
+  auto shape = [&](const char *name, float tilt) {  // how its last device looks, and how far it looks down
+    Device &d = m.devices.back();
+    d.shape = name;
+    const float c = cosf(tilt * 3.14159265f / 180), sn = sinf(tilt * 3.14159265f / 180);
+    for (int r = 0; r < 9; r += 3) {
+      const float y = d.R[r + 1], z = d.R[r + 2];
+      d.R[r + 1] = y * c - z * sn, d.R[r + 2] = y * sn + z * c;
+    }
+    static std::map<std::string, room::MeshPtr> read;
+    if (!read.count(name)) read[name] = LoadModelFiles(name);
+    m.shapes[name] = read[name];
+  };
   dev(kDevHmd, "", "Steam Frame", 0.2f, 1.65f, 0.1f, 20, true);
+  shape("generic_hmd", 8);
   dev(kDevStation, "LHB-1A2B3C4D", "Valve SR Imp", -1.9f, 2.2f, -1.7f, -135, true);
+  shape("lh_basestation_valve_gen2", 28);
   dev(kDevStation, "LHB-5E6F7A8B", "Valve SR Imp", 1.8f, 2.1f, 1.6f, 45, true);
+  shape("lh_basestation_valve_gen2", 28);
   dev(kDevTracker, "LHR-2B7D4E90", "VIVE Tracker Pro MV", 0.1f, 1.0f, 0.15f, 0, true);
+  shape("{htc}vr_tracker_vive_1_0", 0);
   dev(kDevTracker, "LHR-0F31A2B4", "VIVE Tracker Pro MV", 0.3f, 0.1f, 0.3f, 0, true);
+  shape("{htc}vr_tracker_vive_1_0", -50);
   dev(kDevTracker, "LHR-77D0E911", "VIVE Tracker 3.0 MV", 0.05f, 0.1f, 0.2f, 0, false);
+  shape("{htc}vr_tracker_vive_3_0", -50);
   dev(kDevController, "LHR-C04E8A35", "Knuckles Right", 0.6f, 1.1f, 0.0f, 0, true);
+  shape("{indexcontroller}valve_controller_knu_1_0_right", 25);
   // the devices' details, and five minutes of tracking with a few losses
   m.have_room = true;
   LhsRoom &rm = m.room;
@@ -239,6 +259,27 @@ Model Sample(const char *kind) {
     s.med_deg = -1; s.yaw_deg = 0; s.locked_for = -1; x.module_version[0] = 0; x.ncam = 0;
     m.cams = CameraDots();
     m.upd.state = kUpdIdle;
+  } else if (!strcmp(kind, "crowd")) {  // a bigger room with a base station in each corner, and trackers all over the body
+    const float corner[2][2] = {{-3.2f, -2.8f}, {3.1f, 2.7f}};
+    for (int i = 0; i < 2; i++) m.devices[1 + i].p[0] = corner[i][0], m.devices[1 + i].p[2] = corner[i][1];
+    dev(kDevStation, "LHB-90AB12CD", "Valve SR Imp", 3.2f, 2.3f, -2.7f, 135, true);
+    shape("lh_basestation_valve_gen2", 28);
+    dev(kDevStation, "LHB-7C2D88E1", "HTC V2-XD/XE", -3.1f, 2.3f, 2.6f, -50, false);
+    shape("lh_basestation_vive", 28);
+    dev(kDevController, "LHR-5A0C19F7", "Knuckles Left", -0.35f, 1.15f, -0.15f, 10, true);
+    shape("{indexcontroller}valve_controller_knu_1_0_left", 25);
+    dev(kDevTracker, "LHR-1E5B7730", "VIVE Tracker 3.0 MV", 0.15f, 1.35f, 0.02f, 180, true);
+    shape("{htc}vr_tracker_vive_3_0", 0);
+    dev(kDevTracker, "LHR-8810F2C6", "Tundra Tracker", 0.33f, 0.52f, 0.12f, 180, true);
+    shape("{tundra_labs}tundra_tracker", 0);
+    dev(kDevTracker, "LHR-63D4A09B", "Tundra Tracker", 0.03f, 0.52f, 0.1f, 180, true);
+    shape("{tundra_labs}tundra_tracker", 0);
+    dev(kDevTracker, "LHR-F7719E2D", "Tundra Tracker", 0.5f, 1.3f, 0.12f, 90, true);
+    shape("{tundra_labs}tundra_tracker", 0);
+    dev(kDevTracker, "LHR-0B96C3E8", "Tundra Tracker", -0.17f, 1.3f, 0.12f, -90, false);
+    shape("{tundra_labs}tundra_tracker", 0);
+  } else if (!strcmp(kind, "plain")) {  // without SteamVR's models
+    m.shapes.clear();
   } else if (!strcmp(kind, "stale")) {
     m.stale = true;
   } else if (!strcmp(kind, "copied")) {  // SteamOS sending one camera's picture for two
@@ -272,6 +313,7 @@ Model Sample(const char *kind) {
         d.update = false;
       }
     dev(kDevStation, "LHB-90AB12CD", "HTC V2-XD/XE", -1.7f, 2.3f, 1.5f, -45, true);
+    shape("lh_basestation_vive", 28);
     m.devices.back().maker = "HTC"; m.devices.back().channel = "b"; m.devices.back().driver = "openhouse 1.0.5";
     m.usb = {{"OHDG-1234ABCD", true}, {"OHDG-5E6F7788", true}, {"OHDG-90AB34CD", true}};
     // as its driver sends it, through the same reader
@@ -400,13 +442,18 @@ int RunPreview(const char *dir, const char *kind, int w, int h, float scale) {
   swr::Image img;
   img.Resize(w, h);
   static const char *names[] = {"overview", "stations", "devices", "tracking", "settings", "updates", "cameras", "diagnostics", "log", "cameras-around",
-                                "tracking-above", "tracking-front"};
+                                "tracking-flat", "tracking-turned", "tracking-above", "tracking-front", "tracking-close"};
   int fails = 0;
-  for (int p = 0; p < ui::kPageCount + 3; p++) {
+  for (int p = 0; p < (int)(sizeof names / sizeof *names); p++) {
     ui::View v;
     v.page = p < ui::kPageCount ? p : p == ui::kPageCount ? ui::kCameras : ui::kTracking;
     v.cam_view = p == ui::kPageCount;
-    v.track_view = std::max(0, p - ui::kPageCount);
+    v.track_view = p == ui::kPageCount + 1;
+    if (p == ui::kPageCount + 2) v.turn_to = {-62, 44};
+    if (p == ui::kPageCount + 3) v.turn_to = {0, 90};
+    if (p == ui::kPageCount + 4) v.turn_to = {0, 0};
+    if (p == ui::kPageCount + 5) v.turn_to = {-24, 16, 11, {0.3f, -1, 0.33f}};
+    v.turn = v.turn_to;
     for (int f = 0; f < 3; f++) {
       ui::AtlasNewFrame(atlas);
       ImGui::NewFrame();
