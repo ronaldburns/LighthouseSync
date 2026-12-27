@@ -105,17 +105,6 @@ bool Rect(Image &img, const Clip &cl, const Tex &t, const ImDrawVert *v, const I
     return true;
   }
   float du = (c.uv.x - a.uv.x) / (x1 - x0), dv = (c.uv.y - a.uv.y) / (y1 - y0);
-  if (t.bpp == 4 && t.px && a.col == 0xFFFFFFFFu && a.uv.x == 0 && a.uv.y == 0 && x0 == floorf(x0) && y0 == floorf(y0) &&
-      x1 - x0 == (float)t.w && y1 - y0 == (float)t.h) {  // a whole image at its own size
-    for (int y = py0; y < py1; y++) {
-      const uint32_t *from = (const uint32_t *)t.px + (size_t)(y - (int)y0) * t.w - (int)x0;
-      uint32_t *row = &img.px[(size_t)y * img.w], all = 0xFFFFFFFFu;
-      for (int x = px0; x < px1; x++) all &= from[x];
-      if (all >> 24 == 255) memcpy(row + px0, from + px0, (size_t)(px1 - px0) * 4);
-      else for (int x = px0; x < px1; x++) Blend(row[x], from[x]);
-    }
-    return true;
-  }
   for (int y = py0; y < py1; y++) {
     uint32_t *row = &img.px[(size_t)y * img.w];
     float vv = a.uv.y + (y + 0.5f - y0) * dv;

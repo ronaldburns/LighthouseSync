@@ -46,15 +46,6 @@ void Bounds(Mesh &m) {
   }
   Vec s = m.hi - m.lo;
   m.size = std::max({s.x, s.y, s.z});
-  if (m.skin.empty()) return;
-  double on = 0, of = 0;
-  for (size_t i = 0; i + 2 < m.idx.size(); i += 3) {
-    const Vertex &a = m.v[m.idx[i]], &b = m.v[m.idx[i + 1]], &c = m.v[m.idx[i + 2]];
-    if (a.u < 0) continue;
-    on += fabsf((b.u - a.u) * (c.v - a.v) - (c.u - a.u) * (b.v - a.v)) * m.skin[0].w * m.skin[0].h;
-    of += Len(Cross(b.p - a.p, c.p - a.p));
-  }
-  m.texels = of > 0 ? (float)sqrt(on / of) : 0;
 }
 
 }  // namespace
@@ -66,11 +57,7 @@ void MeshMaker::Texture(int id, const uint8_t *rgba, int w, int h) {
     return;
   }
   skin_ = id;
-  mesh_.skin.push_back(Shrink(rgba, w, h, 512));
-  while (std::min(mesh_.skin.back().w, mesh_.skin.back().h) > 16) {
-    const swr::Image &a = mesh_.skin.back();
-    mesh_.skin.push_back(Shrink((const uint8_t *)a.px.data(), a.w, a.h, std::max(a.w, a.h) / 2));
-  }
+  mesh_.skin = Shrink(rgba, w, h, 512);
 }
 
 void MeshMaker::Add(const std::vector<Vertex> &v, const std::vector<uint32_t> &idx, const float *m, int texture) {
@@ -114,8 +101,20 @@ MeshPtr MeshMaker::Done(int most) {
     m.skin = std::move(mesh_.skin);
     mesh_ = std::move(m);
   }
+  Measure(mesh_);
   if (mesh_.Triangles() > kSmall) mesh_.small = std::make_shared<Mesh>(fewer(kSmall));
   return std::make_shared<Mesh>(std::move(mesh_));
+}
+
+void Measure(Mesh &m) {
+  Bounds(m);
+  m.outer.clear();
+  const int n = 64;  // directions, spread over a ball
+  for (int i = 0; i < n && !m.v.empty(); i++) {
+    const float y = 1 - (i + 0.5f) * 2 / n, r = sqrtf(1 - y * y), a = 2.39996323f * i;
+    const Vec d{cosf(a) * r, y, sinf(a) * r};
+    m.outer.push_back(std::max_element(m.v.begin(), m.v.end(), [&](const Vertex &p, const Vertex &q) { return Dot(p.p, d) < Dot(q.p, d); })->p);
+  }
 }
 
 bool SkipPart(const std::string &name) { return name == "status" || name == "led"; }
@@ -163,7 +162,6 @@ Mesh Thin(const Mesh &m, float cell) {
     out.idx.insert(out.idx.end(), {to[a], to[b], to[c]});
   }
   Bounds(out);
-  out.texels = m.texels;
   return out;
 }
 
@@ -341,7 +339,7 @@ MeshPtr Plain(PlainShape s) {
   static MeshPtr made[4];
   if (!made[s]) {
     auto m = std::make_shared<Mesh>(s == kPlainHeadset ? Headset() : s == kPlainStation ? Station() : s == kPlainController ? Controller() : Tracker());
-    Bounds(*m);
+    Measure(*m);
     made[s] = m;
   }
   return made[s];

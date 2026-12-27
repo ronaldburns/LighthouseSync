@@ -32,10 +32,10 @@ struct Vertex {
 struct Mesh {
   std::vector<Vertex> v;
   std::vector<uint32_t> idx;     // three a triangle
-  std::vector<swr::Image> skin;  // the texture, each one half the size of the one before
+  swr::Image skin;               // the texture
   Vec lo, hi;
-  float size = 0;    // across
-  float texels = 0;  // the skin's pixels in a metre of the surface
+  float size = 0;          // across
+  std::vector<Vec> outer;  // some of its outermost corners, for how much of the picture it covers
   std::shared_ptr<const Mesh> small;  // with fewer triangles, for when it's small on the picture. Its skin is this one's
   int Triangles() const { return (int)idx.size() / 3; }
 };
@@ -56,6 +56,9 @@ class MeshMaker {
   int skin_ = -1;
   std::vector<std::pair<int, swr::Image>> other_;
 };
+
+// lo, hi, size and outer
+void Measure(Mesh &m);
 
 // a part of a controller that isn't one of its own: SteamVR's battery sign and the lamp
 bool SkipPart(const std::string &name);

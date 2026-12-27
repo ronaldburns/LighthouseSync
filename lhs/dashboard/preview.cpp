@@ -9,10 +9,10 @@
 
 #include <algorithm>
 
+#include "gpu.h"
 #include "imgui.h"
 #include "model_files.h"
 #include "openhouse_link.h"
-#include "swr.h"
 #include "theme.h"
 #include "ui.h"
 
@@ -441,6 +441,8 @@ int RunPreview(const char *dir, const char *kind, int w, int h, float scale) {
   NoActions acts;
   swr::Image img;
   img.Resize(w, h);
+  Gpu gpu;
+  if (!gpu.Start() && !gpu.Start(nullptr, true)) return 1;
   static const char *names[] = {"overview", "stations", "devices", "tracking", "settings", "updates", "cameras", "diagnostics", "log", "cameras-around",
                                 "tracking-flat", "tracking-turned", "tracking-above", "tracking-front", "tracking-close"};
   int fails = 0;
@@ -459,9 +461,8 @@ int RunPreview(const char *dir, const char *kind, int w, int h, float scale) {
       ImGui::NewFrame();
       ui::Draw(m, v, acts);
       ImGui::Render();
-      swr::UpdateTextures(ImGui::GetDrawData());
+      if (!gpu.Draw(ImGui::GetDrawData(), img, ui::col::bg)) return 1;
     }
-    swr::Render(ImGui::GetDrawData(), img, ui::col::bg);
     char path[1024];
     snprintf(path, sizeof path, "%s/%s-%s.png", dir, kind, names[p]);
     if (!WritePng(path, img)) fails++;

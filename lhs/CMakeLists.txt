@@ -29,7 +29,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/common/lhs_build.h")
 endif()
 target_link_libraries(lighthousesync_dashboard PRIVATE lighthousesync_imgui
   "${CMAKE_SOURCE_DIR}/third_party/openvr/lib/win64/openvr_api.lib"
-  gdi32 user32 shell32 d3d11 dxgi dwmapi winhttp bcrypt windowsapp ws2_32)
+  gdi32 user32 shell32 dwmapi winhttp bcrypt windowsapp ws2_32)
 
 # out/questlhsync: what SteamVR loads. The names are QuestLHSync's, so that versions from before LHSync update in place
 # and SteamVR never has two of them
@@ -50,9 +50,9 @@ if(LHSYNC_BUILD_TESTS AND LHSYNC_BUILD_TOOLS)
   add_executable(lhs_tests ${_tests}
     "${CMAKE_CURRENT_SOURCE_DIR}/driver/src/lhs_extension.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/dashboard/openhouse_link_win.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/dashboard/usb_dongles_win.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/dashboard/room3d.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/dashboard/shapes.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/dashboard/steamvr_models.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/dashboard/swr.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/dashboard/theme.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/dashboard/ui.cpp")
+    "${CMAKE_CURRENT_SOURCE_DIR}/dashboard/gpu_win.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/dashboard/room3d.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/dashboard/shapes.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/dashboard/steamvr_models.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/dashboard/swr.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/dashboard/theme.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/dashboard/ui.cpp")
   target_include_directories(lhs_tests PRIVATE "${CMAKE_SOURCE_DIR}/third_party/openvr/headers" "${CMAKE_SOURCE_DIR}/headsets/common")
   target_compile_options(lhs_tests PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/W3> $<$<COMPILE_LANGUAGE:C>:/W0>
     "/FI${CMAKE_CURRENT_SOURCE_DIR}/tests/support/isolate.h")

@@ -45,7 +45,7 @@ bool SameRepo(const std::string &a, const std::string &b);  // GitHub's names ig
 bool Openhouse(const Model &m);
 
 // its model in SteamVR, for a headset without one SteamVR's own headset, else a plain one of its kind
-const room::Mesh *ShapeOf(const Model &m, const Device &d);
+room::MeshPtr ShapeOf(const Model &m, const Device &d);
 
 // Prop_ControllerType ("vive_tracker_left_foot") as a name ("Left foot tracker")
 std::string TrackerRole(const std::string &type);

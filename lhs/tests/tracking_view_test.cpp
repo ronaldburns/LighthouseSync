@@ -6,6 +6,7 @@
 
 #include "imgui.h"
 #include "imgui_internal.h"
+#include "lhs/dashboard/gpu.h"
 #include "lhs/dashboard/room3d.h"
 #include "lhs/dashboard/steamvr_models.h"
 #include "lhs/dashboard/ui.h"
@@ -21,6 +22,24 @@ bool Close(float a, float b, float by = 0.01f) { return fabsf(a - b) < by; }
 bool Close(Vec a, Vec b, float by = 0.001f) { return Len(a - b) < by; }
 
 Box TheRoom() { return {{-2, 0, -1.5f}, {2, 2.4f, 1.5f}}; }
+
+// the picture as Windows' own software graphics card draws it, which every PC and GitHub's have
+struct Drawn {
+  Gpu gpu;
+  Picture p;
+  swr::Image img;
+  Drawn() { Check(gpu.Start(nullptr, true), "there's a graphics card in software"); }
+  const swr::Image &Draw(const Scene &s, const Eye &e, int w, int h, float px = 1) {
+    p.s = s, p.e = e, p.w = w, p.h = h, p.px = px;
+    Place(p);
+    if (!gpu.Draw(p, img) || img.w != w || img.h != h) Check(false, "the room is drawn"), img.Resize(w, h);
+    return img;
+  }
+  uint32_t Middle(int i) const { const Thing &t = p.s.things[i]; return img.px[(size_t)((t.y0 + t.y1) / 2) * img.w + (size_t)((t.x0 + t.x1) / 2)]; }
+};
+int R(uint32_t c) { return c & 255; }
+int G(uint32_t c) { return c >> 8 & 255; }
+int B(uint32_t c) { return c >> 16 & 255; }
 
 void Projection() {
   const Box b = TheRoom();
@@ -49,25 +68,25 @@ void Clipping() {
   a = {1, 1, -1}, b = {2, 2, 0};
   Check(!Cut(a, b), "one behind the eye is gone");
 
-  // the eye right between the devices, at every angle: nothing outside the picture is written, which would crash
+  // the eye right between the devices, at every angle
   Scene s;
   s.box = TheRoom();
   s.have_area = true;
   s.area[0] = {-1.5f, 0, -1}, s.area[1] = {1.5f, 0, -1}, s.area[2] = {1.5f, 0, 1}, s.area[3] = {-1.5f, 0, 1};
   for (int i = 0; i < 9; i++) {
     Thing t;
-    t.mesh = Plain((PlainShape)(i % 4)).get();
+    t.mesh = Plain((PlainShape)(i % 4));
     t.at = {-1.f + (i % 3), 0.2f + 0.9f * (i / 3), 0.4f * (i % 2)};
     t.least = 30, t.light = i % 4 == kPlainStation;
     s.things.push_back(t);
   }
-  Picture p;
+  Drawn d;
   int inside = 0;
   for (int yaw = 0; yaw < 360; yaw += 24)
     for (int up = 0; up <= 90; up += 15) {
       Turn t{(float)yaw, (float)up, kNearest};
-      p.Draw(s, Look(s.box, t, {6, 60, 45}, 150), 121, 90, 1, 10);
-      for (const Thing &q : s.things) inside += q.x0 >= 0 && q.y0 >= 0 && q.x1 <= 121 && q.y1 <= 90;
+      d.Draw(s, Look(s.box, t, {6, 60, 45}, 150), 121, 90);
+      for (const Thing &q : d.p.s.things) inside += q.x0 >= 0 && q.y0 >= 0 && q.x1 <= 121 && q.y1 <= 90;
     }
   Check(inside == 15 * 7 * 9, "close up, the devices stay inside the picture (%d)", inside);
 }
@@ -145,7 +164,7 @@ Mesh Ball(int n, float r) {  // closed, with a seam in its skin like SteamVR's m
       if (j) m.idx.insert(m.idx.end(), {a, b, d});
       if (j + 1 < n) m.idx.insert(m.idx.end(), {a, d, c});
     }
-  m.lo = {-r, -r, -r}, m.hi = {r, r, r}, m.size = r * 2;
+  Measure(m);
   return m;
 }
 
@@ -177,12 +196,12 @@ void Thinning() {
   made.Texture(3, px.data(), 64, 64);
   made.Add(ball.v, ball.idx, nullptr, 3);
   const MeshPtr whole = made.Done(100000);
-  Check(whole && whole->Triangles() == ball.Triangles() && whole->skin.size() == 3 && whole->texels > 0, "a model under the limit is left alone, with its skin in %zu sizes", whole->skin.size());
+  Check(whole && whole->Triangles() == ball.Triangles() && whole->skin.w == 64, "a model under the limit is left alone, with its skin");
   MeshMaker again;
   again.Texture(3, px.data(), 64, 64);
   again.Add(ball.v, ball.idx, nullptr, 3);
   const MeshPtr few = again.Done(6000);
-  Check(few && few->Triangles() <= 6000 && few->Triangles() > 3600 && few->skin.size() == 3, "one over it is thinned out to %d of 6000", few->Triangles());
+  Check(few && few->Triangles() <= 6000 && few->Triangles() > 3600 && few->skin.w == 64, "one over it is thinned out to %d of 6000", few->Triangles());
   Check(few->small && few->small->Triangles() <= 3600 && few->small->Triangles() > 1200 && OpenEdges(*few->small) == 0, "and has one for when it's far away, with %d", few->small->Triangles());
   Check(!MeshMaker().Done(), "nothing gives no model");
 }
@@ -198,76 +217,144 @@ void ThinTextures() {
     made.Add(ball.v, ball.idx, nullptr, 1);
     const MeshPtr m = made.Done();
     int wrong = 0;
-    for (const swr::Image &s : m->skin)
-      for (uint32_t c : s.px) wrong += c != 0xFF141414u;
-    Check(!m->skin.empty() && !wrong && m->skin[0].w >= 1 && m->skin[0].h >= 1, "a skin of %d x %d becomes %d x %d, with nothing from outside it", w, h, m->skin[0].w, m->skin[0].h);
+    for (uint32_t c : m->skin.px) wrong += c != 0xFF141414u;
+    Check(!wrong && m->skin.w >= 1 && m->skin.h >= 1, "a skin of %d x %d becomes %d x %d, with nothing from outside it", w, h, m->skin.w, m->skin.h);
   }
 }
 
-uint32_t Middle(const swr::Image &i, const Thing &t) { return i.px[(size_t)((t.y0 + t.y1) / 2) * i.w + (size_t)((t.x0 + t.x1) / 2)]; }
-int R(uint32_t c) { return c & 255; }
-int B(uint32_t c) { return c >> 16 & 255; }
+MeshPtr Painted(Mesh m, uint32_t c) {
+  for (Vertex &v : m.v) v.u = -1, v.c = c;
+  return std::make_shared<Mesh>(m);
+}
 
 void Depth() {
-  Mesh red = Ball(16, 0.1f), blue = red;
-  for (Vertex &v : red.v) v.u = -1, v.c = 0xFF2020E0u;
-  for (Vertex &v : blue.v) v.u = -1, v.c = 0xFFE02020u;
+  const MeshPtr red = Painted(Ball(16, 0.1f), 0xFF2020E0u), blue = Painted(Ball(16, 0.1f), 0xFFE02020u);
   Scene s;
   s.box = TheRoom();
   Thing a, b;
-  a.mesh = &red, b.mesh = &blue, a.least = b.least = 40;
+  a.mesh = red, b.mesh = blue, a.least = b.least = 40;
   const Vec mid = s.box.Mid();
   const Eye e = Look(s.box, {0, 0}, {6, 150, 100}, 300);
+  Drawn d;
   for (bool turned : {false, true}) {
     a.at = mid + Vec{0, 0, turned ? -1.f : 1.f}, b.at = mid;
     for (bool first : {false, true}) {
       s.things = first ? std::vector<Thing>{a, b} : std::vector<Thing>{b, a};
-      Picture p;
-      const uint32_t c = Middle(p.Draw(s, e, 300, 200, 1, 10), s.things[0]);
+      d.Draw(s, e, 300, 200);
+      const uint32_t c = d.Middle(0);
       Check(turned ? B(c) > R(c) + 40 : R(c) > B(c) + 40, "the %s ball in front covers the other one, %s in the list", turned ? "blue" : "red", first ? "first" : "last");
     }
   }
   s.things = {a, b};
   s.things[0].at = mid + Vec{-1, 0, 2}, s.things[1].at = mid + Vec{1, 0, -2};
-  Picture p;
-  p.Draw(s, e, 300, 200, 1, 10);
-  const Thing &n = s.things[0], &f = s.things[1];
+  d.Draw(s, e, 300, 200);
+  const Thing n = d.p.s.things[0], f = d.p.s.things[1];
   Check(n.x1 - n.x0 > f.x1 - f.x0 && f.x1 - f.x0 >= 30, "the nearer one is bigger, %g to %g pixels", n.x1 - n.x0, f.x1 - f.x0);
   Check(n.x1 < f.x0 && n.away < f.away, "and on its side of the picture");
 
+  // drawn larger than they are, a hand apart: the nearer one is in front all over, they don't go through each other
+  s.things = {a, b};
+  s.things[0].at = mid + Vec{0, 0, 0.05f}, s.things[1].at = mid;
+  s.things[0].least = s.things[1].least = 120;
+  d.Draw(s, e, 300, 200);
+  int blues = 0, reds = 0;
+  for (uint32_t c : d.img.px) blues += B(c) > R(c) + 60, reds += R(c) > B(c) + 60;
+  Check(reds > 500 && blues < reds / 20, "of two in one place the nearer one is seen (%d of its pixels, %d of the other's)", reds, blues);
+
   // one model with two balls in it: its own depth, not the order of its triangles
   for (bool swap : {false, true}) {
-    Mesh both = swap ? blue : red;
-    const Mesh &other = swap ? red : blue;
+    Mesh both = swap ? *blue : *red;
+    const Mesh &other = swap ? *red : *blue;
     const uint32_t first = (uint32_t)both.v.size();
     for (Vertex &v : both.v) v.p.z += swap ? -0.05f : 0.05f;
     for (Vertex v : other.v) v.p.z += swap ? 0.05f : -0.05f, both.v.push_back(v);
     for (uint32_t i : other.idx) both.idx.push_back(first + i);
+    Measure(both);
     Thing t;
-    t.mesh = &both, t.at = mid, t.least = 40;
+    t.mesh = std::make_shared<Mesh>(both), t.at = mid, t.least = 40;
     s.things = {t};
-    Picture q;
-    const uint32_t c = Middle(q.Draw(s, e, 300, 200, 1, 10), s.things[0]);
-    Check(R(c) > B(c) + 40, "within a model the nearer side is seen");
+    d.Draw(s, e, 300, 200);
+    Check(R(d.Middle(0)) > B(d.Middle(0)) + 40, "within a model the nearer side is seen");
   }
 
   s.things = {a};
   s.things[0].at = mid;
-  Picture lost;
   s.things[0].on = false;
-  const uint32_t c = Middle(lost.Draw(s, e, 300, 200, 1, 10), s.things[0]);
-  Check(abs(R(c) - B(c)) < 25, "a device that isn't tracking is gray");
+  d.Draw(s, e, 300, 200);
+  const uint32_t c = d.Middle(0);
+  Check(abs(R(c) - B(c)) < 25 && G(c) > 40, "a device that isn't tracking is gray");
+  s.things.push_back(b);
+  s.things[1].at = mid + Vec{0, 0, -1};
+  d.Draw(s, e, 300, 200);
+  Check(B(d.Middle(0)) > R(d.Middle(0)) + 20 && B(d.Middle(0)) < 200, "and what's behind it shines through");
+}
 
-  Picture still;
-  s.things = {a, b};
-  still.Draw(s, e, 300, 200, 1, 10);
-  still.Draw(s, e, 300, 200, 1, 10);
-  Check(still.drawn == 2 && still.floors == 1, "nothing is drawn again when nothing changed");
-  s.things[0].at.x += 0.1f;
-  still.Draw(s, e, 300, 200, 1, 10);
-  Check(still.drawn == 3 && still.floors == 1, "only the one that moved");
-  still.Draw(s, Look(s.box, {5, 0}, {6, 150, 100}, 300), 300, 200, 1, 10);
-  Check(still.drawn == 5 && still.floors == 2, "all of it when the view turns");
+// what's where on the picture, against what the page thinks: the names stand next to the devices
+void Places() {
+  Scene s;
+  s.box = TheRoom();
+  Drawn d;
+  int wrong = 0, n = 0;
+  for (PlainShape shape : {kPlainHeadset, kPlainStation, kPlainController, kPlainTracker})
+    for (float yaw : {0.f, 40.f, 130.f})
+      for (float up : {0.f, 35.f, 90.f}) {
+        Thing t;
+        t.mesh = Painted(*Plain(shape), 0xFF0000FFu), t.at = {0.6f, 1.4f, -0.3f}, t.least = 70;
+        const float a = 0.7f;
+        const float R9[9] = {cosf(a), 0, sinf(a), 0, 1, 0, -sinf(a), 0, cosf(a)};
+        std::copy(R9, R9 + 9, t.R);
+        s.things = {t};
+        const Eye e = Look(s.box, {yaw, up}, {6, 200, 150}, 400);
+        d.Draw(s, e, 400, 300);
+        int x0 = 400, y0 = 300, x1 = 0, y1 = 0;
+        for (int y = 0; y < 300; y++)
+          for (int x = 0; x < 400; x++)
+            if (const uint32_t c = d.img.px[(size_t)y * 400 + x]; R(c) > B(c) + 40) x0 = std::min(x0, x), y0 = std::min(y0, y), x1 = std::max(x1, x + 1), y1 = std::max(y1, y + 1);
+        const Thing &q = d.p.s.things[0];
+        const bool ok = abs(x0 - (int)q.x0) <= 4 && abs(y0 - (int)q.y0) <= 4 && abs(x1 - (int)q.x1) <= 4 && abs(y1 - (int)q.y1) <= 4;
+        if (!ok && !wrong) Check(false, "shape %d, turned %g and %g: drawn from %d %d to %d %d, said to be from %g %g to %g %g", shape, yaw, up, x0, y0, x1, y1, q.x0, q.y0, q.x1, q.y1);
+        wrong += !ok, n++;
+      }
+  Check(!wrong, "each device is drawn where the page has it, in %d views", n);
+}
+
+// what's on the floor
+void Floor() {
+  Scene s;
+  s.box = TheRoom();
+  s.have_area = true;
+  s.area[0] = {-1.5f, 0, -1}, s.area[1] = {1.5f, 0, -1}, s.area[2] = {1.5f, 0, 1}, s.area[3] = {-1.5f, 0, 1};
+  Drawn d;
+  for (float up : {90.f, 30.f}) {
+    const Eye e = Look(s.box, {20, up}, {9, 300, 200}, 600);
+    auto at = [&](Vec p) {
+      const Vec q = e.Show(p);
+      return q.x >= 0 && q.x < 600 && q.y >= 0 && q.y < 400 ? d.img.px[(size_t)q.y * 600 + (size_t)q.x] : 0;
+    };
+    s.things.clear();
+    d.Draw(s, e, 600, 400);
+    const uint32_t line = at({0.4f, 0, 1}), in = at({0.4f, 0, 0.5f}), out = at({0.4f, 0, 1.4f});
+    Check(B(line) > B(in) + 40 && B(line) > B(out) + 40, "the play area's edge is where it is, from %g degrees (%d, in it %d, out of it %d)", up, B(line), B(in), B(out));
+    const uint32_t metre = at({1, 0, 0.5f}), between = at({0.6f, 0, 0.5f});
+    Check(G(metre) > G(between) + 6, "there's a line each metre (%d and %d)", G(metre), G(between));
+    Thing t;
+    t.mesh = Plain(kPlainTracker), t.at = {-0.5f, 1.2f, 0.5f}, t.least = 8;
+    s.things = {t};
+    d.Draw(s, e, 600, 400);
+    const float ring = std::max(0.045f, 8.5f * e.See({-0.5f, 0, 0.5f}).z / e.f);
+    const uint32_t green = at({-0.5f + ring * e.right.x, 0, 0.5f + ring * e.right.z});
+    Check(G(green) > R(green) + 20, "one that tracks has a green ring below it");
+    s.things[0].on = false;
+    d.Draw(s, e, 600, 400);
+    const uint32_t gray = at({-0.5f + ring * e.right.x, 0, 0.5f + ring * e.right.z});
+    Check(abs(G(gray) - R(gray)) < 20, "one that doesn't a gray one");
+    if (up == 30) {
+      const Vec a = e.Show({-0.5f, 0.5f, 0.5f});
+      int best = 0;
+      for (int x = -2; x <= 2; x++) best = std::max(best, G(d.img.px[(size_t)a.y * 600 + (size_t)a.x + x]));
+      Check(best > G(at({-0.1f, 0.5f, 0.5f})) + 10, "and a line goes down to it");
+    }
+  }
 }
 
 // Devices worn on one body, in a big room seen from the start view
@@ -276,7 +363,7 @@ void Neighbors() {
   s.box = {{-3.25f, 0, -3}, {3.25f, 2.5f, 2.75f}};
   auto add = [&](PlainShape p, Vec at, float least) {
     Thing t;
-    t.mesh = Plain(p).get(), t.at = at, t.least = least;
+    t.mesh = Plain(p), t.at = at, t.least = least;
     s.things.push_back(t);
   };
   add(kPlainHeadset, {0.2f, 1.65f, 0.1f}, 61);
@@ -288,7 +375,7 @@ void Neighbors() {
     Turn t;
     t.zoom = zoom;
     const Eye e = Look(s.box, t, FitBox(s.box, t, f, 34, 50, w - 34, h - 48), f);
-    const std::vector<float> size = Picture::Sizes(s, e);
+    const std::vector<float> size = Sizes(s, e);
     int small = 0, before = 0, after = 0;
     for (size_t i = 0; i < size.size(); i++) {
       const Vec a = e.Show(s.things[i].at);
@@ -307,34 +394,61 @@ void Neighbors() {
   }
 }
 
-void Big() {
+// the page around the room, and what it costs the graphics card
+void OnePage() {
+  ImFontAtlas atlas;
+  ui::LoadFonts(&atlas);
+  ImGui::SetCurrentContext(ImGui::CreateContext(&atlas));
+  ImGuiIO &io = ImGui::GetIO();
+  io.IniFilename = nullptr;
+  io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures | ImGuiBackendFlags_RendererHasVtxOffset;
+  io.DisplaySize = ImVec2(640, 400);
+  ui::ApplyStyle(1);
+  Drawn d;
   Scene s;
   s.box = TheRoom();
-  s.have_area = true;
-  s.area[0] = {-1.5f, 0, -1}, s.area[1] = {1.5f, 0, -1}, s.area[2] = {1.5f, 0, 1}, s.area[3] = {-1.5f, 0, 1};
-  Thing t;
-  t.mesh = Plain(kPlainTracker).get(), t.at = {0.5f, 1, 0}, t.least = 40;
-  s.things = {t};
-  // the same view just under and over the size from which the floor is drawn at half of it
-  const int w = 1500, h0 = (int)(kBig / w), h1 = h0 + 2;
-  Picture a, b;
-  const Fit fit{6, 750, 500};
-  const swr::Image &x = a.Draw(s, Look(s.box, Turn(), fit, 1500), w, h0, 1, 0), &y = b.Draw(s, Look(s.box, Turn(), fit, 1500), w, h1, 1, 0);
-  double off = 0, most = 0;
-  for (int i = 0; i < w * (h0 - 4); i++)
-    for (int k = 0; k < 24; k += 8) {
-      const double d = abs((int)(x.px[i] >> k & 255) - (int)(y.px[i] >> k & 255));
-      off += d, most = std::max(most, d);
-    }
-  off /= (double)w * h0 * 3;
-  Check(off < 1.5, "a big picture looks like a smaller one: %.2f of 255 apart, %g at most", off, most);
+  for (int i = 0; i < 12; i++) {
+    Thing t;
+    t.mesh = Plain(i ? kPlainTracker : kPlainHeadset), t.at = {-1.5f + 0.25f * i, 0.2f * (i % 6), 0.1f * (i % 4)}, t.least = 30;
+    s.things.push_back(t);
+  }
+  const swr::Image room = d.Draw(s, Look(s.box, Turn(), {6, 100, 80}, 260), 200, 160);
+  auto frame = [&](swr::Image &img, const char *text) {
+    ui::AtlasNewFrame(&atlas);
+    ImGui::NewFrame();
+    ImDrawList *dl = ImGui::GetForegroundDrawList();
+    dl->AddRectFilled(ImVec2(10, 10), ImVec2(50, 30), IM_COL32(200, 100, 50, 255));
+    dl->AddImage((ImTextureID)(intptr_t)&d.p, ImVec2(300, 100), ImVec2(500, 260));
+    dl->AddText(ui::g_fonts.body, 40, ImVec2(20, 60), IM_COL32_WHITE, text);
+    ImGui::Render();
+    img.Resize(640, 400);
+    Check(d.gpu.Draw(ImGui::GetDrawData(), img, IM_COL32(1, 2, 3, 255)), "the page is drawn");
+  };
+  swr::Image one, two;
+  frame(one, "AB");
+  auto px = [](const swr::Image &i, int x, int y) { return i.px[(size_t)y * i.w + x]; };
+  Check(px(one, 0, 0) == IM_COL32(1, 2, 3, 255) && px(one, 639, 399) == IM_COL32(1, 2, 3, 255), "nothing where there's nothing");
+  Check(px(one, 10, 10) == IM_COL32(200, 100, 50, 255) && px(one, 49, 29) == px(one, 10, 10) && px(one, 50, 29) == px(one, 0, 0) && px(one, 9, 10) == px(one, 0, 0), "a box is exactly where it belongs");
+  int off = 0;
+  for (int y = 0; y < 160; y++)
+    for (int x = 0; x < 200; x++)
+      for (int k = 0; k < 24; k += 8) off = std::max(off, abs((int)(px(one, 300 + x, 100 + y) >> k & 255) - (int)(px(room, x, y) >> k & 255)));
+  Check(off <= 1, "the room is on it pixel for pixel (%d of 255 apart)", off);
+  auto ink = [&](const swr::Image &i) { int n = 0; for (int y = 60; y < 110; y++) for (int x = 20; x < 290; x++) n += G(px(i, x, y)) > 128; return n; };
+  frame(two, "AB");
+  Check(one.px == two.px, "the next one is the same");
+  const int before = ink(one);
+  frame(two, "ABCDEFWMQ");  // letters that weren't there before
+  Check(before > 100 && ink(two) > before * 3, "text, also with new letters (%d and %d pixels)", before, ink(two));
+  const swr::Image old = two;
+  Check(d.gpu.Start(nullptr, true), "with another graphics card");
+  frame(two, "ABCDEFWMQ");
+  Check(old.px == two.px, "it's all the same again");
 
-  // moving a device leaves nothing behind
-  s.things[0].at.x -= 0.8f;
-  b.Draw(s, Look(s.box, Turn(), fit, 1500), w, h1, 1, 0);
-  Picture fresh;
-  const swr::Image &z = fresh.Draw(s, Look(s.box, Turn(), fit, 1500), w, h1, 1, 0);
-  Check(y.px == z.px && b.floors == 1, "after a device moved, the picture is the same as a new one");
+  d.gpu.calls = 0;
+  frame(two, "AB");
+  Check(d.gpu.calls <= 12, "%d draws for a page with 12 devices", d.gpu.calls);
+  ImGui::DestroyContext();
 }
 
 void HowOften() {
@@ -349,18 +463,18 @@ void MissingModel() {
   for (int kind : {kDevHmd, kDevStation, kDevController, kDevTracker, kDevOther}) {
     d.kind = kind;
     d.shape = "{new}something_from_2030";
-    const Mesh *plain = ui::ShapeOf(m, d);
+    const MeshPtr plain = ui::ShapeOf(m, d);
     m.shapes[d.shape] = nullptr;
     Check(plain && plain->Triangles() > 100 && ui::ShapeOf(m, d) == plain, "a device of kind %d without a model has a plain shape", kind);
     m.shapes.clear();
   }
   d.kind = kDevHmd;
   m.shapes["generic_hmd"] = Plain(kPlainTracker);
-  Check(ui::ShapeOf(m, d) == Plain(kPlainTracker).get(), "a headset without a model of its own is SteamVR's");
+  Check(ui::ShapeOf(m, d) == Plain(kPlainTracker), "a headset without a model of its own is SteamVR's");
   m.shapes[d.shape] = Plain(kPlainStation);
-  Check(ui::ShapeOf(m, d) == Plain(kPlainStation).get(), "its own comes first");
+  Check(ui::ShapeOf(m, d) == Plain(kPlainStation), "its own comes first");
   d.kind = kDevTracker, d.shape = "other";
-  Check(ui::ShapeOf(m, d) == Plain(kPlainTracker).get(), "SteamVR's headset isn't used for a tracker");
+  Check(ui::ShapeOf(m, d) == Plain(kPlainTracker), "SteamVR's headset isn't used for a tracker");
   for (PlainShape s : {kPlainHeadset, kPlainStation, kPlainController, kPlainTracker}) {
     const Mesh &p = *Plain(s);
     int in = 0;
@@ -441,9 +555,9 @@ void SteamVrsModels() {
     Sleep(1);
   }
   Check(got.size() == 5 && n > 15, "five models loaded in %d steps, one after the other", n);
-  Check(got["tracker"] && got["tracker"]->Triangles() == 2 && got["tracker"]->skin.size() == 2 && !got["tracker"]->small && got["tracker"]->v[1].u == 1, "a model in one piece, with its skin");
+  Check(got["tracker"] && got["tracker"]->Triangles() == 2 && got["tracker"]->skin.w == 32 && !got["tracker"]->small && got["tracker"]->v[1].u == 1, "a model in one piece, with its skin");
   Check(got["hand"] && got["hand"]->Triangles() == 4 && Close(got["hand"]->hi.x, 0.4f), "a controller: only the parts one sees, each in its place");
-  Check(got["odd"] && got["odd"]->skin.empty() && got["bare"] && got["bare"]->v[0].u < 0, "without a skin that can be used, or with none, it's gray");
+  Check(got["odd"] && got["odd"]->skin.px.empty() && got["bare"] && got["bare"]->v[0].u < 0, "without a skin that can be used, or with none, it's gray");
   Check(got.count("nothing") && !got["nothing"], "one SteamVR doesn't have is remembered as missing");
   Check(f.out == 0, "everything SteamVR gave out went back");
   f.stuck = true;
@@ -665,7 +779,7 @@ void Pointer(bool vr) {
 
 std::vector<test::Case> test::TrackingViewTests() {
   return {{"tracking-view/projection", Projection}, {"tracking-view/clipping", Clipping}, {"tracking-view/angles", Angles}, {"tracking-view/in-frame", InFrame},
-          {"tracking-view/thinning", Thinning}, {"tracking-view/thin-textures", ThinTextures}, {"tracking-view/neighbors", Neighbors}, {"tracking-view/big", Big}, {"tracking-view/how-often", HowOften},
+          {"tracking-view/thinning", Thinning}, {"tracking-view/thin-textures", ThinTextures}, {"tracking-view/neighbors", Neighbors}, {"tracking-view/places", Places}, {"tracking-view/floor", Floor}, {"tracking-view/page", OnePage}, {"tracking-view/how-often", HowOften},
           {"tracking-view/depth", Depth}, {"tracking-view/missing-model", MissingModel}, {"tracking-view/steamvr-models", SteamVrsModels},
           {"tracking-view/mouse", [] { Pointer(false); }}, {"tracking-view/laser-pointer", [] { Pointer(true); }}};
 }

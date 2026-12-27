@@ -7,6 +7,7 @@ What LighthouseSync changed, newest first. The first two numbers of a version ar
 - **Trackers stay in place much better when you take the headset off.** They could be 25 cm away for up to a minute after you put it back on.
 - **The same for leaving the room and coming back.**
 - **The Tracking view shows the room in 3D.** Drag to turn it, scroll to zoom. The devices look as they do in SteamVR.
+- **The dashboard takes much less of your PC's time.** The graphics card draws it now, not the processor.
 - **Built on LHSync 2.0.1,** which fixes Steam Frames that lost one of their two upper cameras.
 - **One reason fixed for a Steam Frame's cameras not being found** until the headset is restarted.
 

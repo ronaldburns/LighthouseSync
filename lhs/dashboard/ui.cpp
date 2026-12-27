@@ -773,8 +773,11 @@ void Room3D(const Model &m, View &v, ImVec2 o, ImVec2 e) {
   }
   room::Ease(v.turn, v.turn_to, dt);
 
-  const room::Eye eye = room::Look(v.shown, v.turn, v.fit, f);
-  room::Scene s;
+  room::Picture &p = v.picture;
+  p.e = room::Look(v.shown, v.turn, v.fit, f);
+  p.w = w, p.h = h, p.px = S(1);
+  room::Scene &s = p.s;
+  s = room::Scene();
   s.box = v.shown;
   const float big = std::clamp(std::min(w, h) / S(520), 0.65f, 1.3f);
   s.have_area = m.have_play_area;
@@ -790,9 +793,9 @@ void Room3D(const Model &m, View &v, ImVec2 o, ImVec2 e) {
     t.light = d.kind == kDevStation;
     s.things.push_back(t);
   }
-  const swr::Image &img = v.picture.Draw(s, eye, w, h, S(1), S(10));
+  room::Place(p);
   ImDrawList *dl = ImGui::GetWindowDrawList();
-  dl->AddImage((ImTextureID)(intptr_t)&img, o, e);
+  dl->AddImageRounded((ImTextureID)(intptr_t)&p, o, e, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, S(10));
   dl->AddRect(o, e, ImGui::GetColorU32(Alpha(col::line, 0.55f)), S(10), 0, S(1));
 
   std::vector<ImVec4> taken;
@@ -805,12 +808,10 @@ void Room3D(const Model &m, View &v, ImVec2 o, ImVec2 e) {
 
   dl->PushClipRect(ImVec2(o.x + S(1), o.y + S(1)), ImVec2(e.x - S(1), e.y - S(1)), true);
   std::vector<Tag> tags;
-  std::vector<int> order;
-  for (int i = 0; i < (int)s.things.size(); i++)
-    if (s.things[i].x1 > s.things[i].x0 && s.things[i].y1 > s.things[i].y0) order.push_back(i);
-  std::sort(order.begin(), order.end(), [&](int a, int b) { return s.things[a].away < s.things[b].away; });
-  for (int i : order) {
+  for (auto n = p.order.rbegin(); n != p.order.rend(); ++n) {  // the nearest first
+    const int i = *n;
     const room::Thing &t = s.things[i];
+    if (t.x1 <= t.x0) continue;
     const Device &d = m.devices[i];
     const ImVec4 at(o.x + t.x0, o.y + t.y0, o.x + t.x1, o.y + t.y1);
     taken.push_back(at);
@@ -2517,11 +2518,11 @@ bool ValidRepo(const char *s) {
   return slash == 1;
 }
 
-const room::Mesh *ShapeOf(const Model &m, const Device &d) {
+room::MeshPtr ShapeOf(const Model &m, const Device &d) {
   auto own = m.shapes.find(d.shape), headset = m.shapes.find("generic_hmd");
-  if (own != m.shapes.end() && own->second) return own->second.get();
-  if (d.kind == kDevHmd && headset != m.shapes.end() && headset->second) return headset->second.get();
-  return room::Plain(d.kind == kDevHmd ? room::kPlainHeadset : d.kind == kDevStation ? room::kPlainStation : d.kind == kDevController ? room::kPlainController : room::kPlainTracker).get();
+  if (own != m.shapes.end() && own->second) return own->second;
+  if (d.kind == kDevHmd && headset != m.shapes.end() && headset->second) return headset->second;
+  return room::Plain(d.kind == kDevHmd ? room::kPlainHeadset : d.kind == kDevStation ? room::kPlainStation : d.kind == kDevController ? room::kPlainController : room::kPlainTracker);
 }
 
 void Draw(Model &m, View &v, Actions &a) {
