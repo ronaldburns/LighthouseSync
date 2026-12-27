@@ -135,9 +135,9 @@ also wake when SteamVR starts and sleep when it quits.
 
 ### Tracking view
 
-Where everything is in your play space, live, from above or from the front.
+Where everything is in your play space, live, from above and from the front.
 
-![The Tracking view from above](../docs/lighthousesync/tracking-view.png)
+![The Tracking view, from above and from the front](../docs/lighthousesync/tracking-view.png)
 
 ## Install
 

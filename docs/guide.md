@@ -134,8 +134,8 @@ already knows.
 
 ### Tracking view
 
-Where the headset, base stations, trackers and controllers are in your play space, live, from above or from
-the front.
+Where the headset, base stations, trackers and controllers are in your play space, live, from above and from
+the front. With the switch at the top you can also look at only one of them, larger.
 
 ![The Tracking view](lighthousesync/tracking-view.png)
 
