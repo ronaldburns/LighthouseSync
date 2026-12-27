@@ -81,7 +81,7 @@
    "error_60s_deg": 0.042,
    "error_end_cm": 0.38,
    "error_end_deg": 0.039,
-   "off_10cm_s": 25,
+   "off_10cm_s": 20,
    "max_error_after_lock_cm": 121.93,
    "recover_s": 0,
    "state_end": "aligned",
