@@ -1,5 +1,5 @@
 set(_lhsync_headset_tests blobs_test.cpp short_frame_test.cpp peers_test.cpp link_lines_test.cpp csid_vc_test.cpp
-    relay_lines_test.cpp
+    xr_log_test.cpp relay_lines_test.cpp
     "${CMAKE_SOURCE_DIR}/headsets/common/peers.c" "${CMAKE_SOURCE_DIR}/headsets/common/link_lines.c"
     "${CMAKE_SOURCE_DIR}/headsets/common/relay_lines.c")
 if(LHSYNC_LINUX)

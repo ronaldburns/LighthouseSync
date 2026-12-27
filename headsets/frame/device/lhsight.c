@@ -22,6 +22,7 @@
 #include "blobs.h"
 #include "csid_vc.h"
 #include "lhsight.h"
+#include "xr_log.h"
 
 #define NCAM 4    // XRService's tracking cameras; its indices are the calibration's cameras
 #define NBUF 16   // buffers per camera ring read with VIDIOC_QUERYBUF
@@ -127,39 +128,37 @@ static pid_t xrservice_pid(void) {
   return found;
 }
 
-// The video node of each camera index, from XRService's log (the last start's lines):
-// "TrackingCameraInit: index: <index>. video device: <node>".
+// The video node of each camera index, from a log of XRService (the last start's lines).
+static int log_nodes(const char *path) {
+  FILE *f = fopen(path, "r");
+  if (!f) return 0;
+  char line[1024], dev[64];
+  int found = 0, i;
+  while (fgets(line, sizeof line, f)) {
+    if (!xl_camera(line, &i, dev) || i < 0 || i >= NCAM) continue;
+    if (!C[i].dev[0]) found++;
+    snprintf(C[i].dev, sizeof C[i].dev, "%s", dev);
+  }
+  fclose(f);
+  return found;
+}
+
 static int camera_nodes(pid_t xr) {
-  char dir[64], log[512] = "";
+  char dir[64];
   snprintf(dir, sizeof dir, "/proc/%d/fd", xr);
   DIR *d = opendir(dir);
   if (!d) return 0;
   struct dirent *e;
-  while ((e = readdir(d))) {
+  int found = 0;
+  while (!found && (e = readdir(d))) {
     char p[400], l[512];
     snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
     ssize_t n = readlink(p, l, sizeof l - 1);
     if (n <= 0) continue;
     l[n] = 0;
-    if (strstr(l, "/XRService-") && n > 4 && !strcmp(l + n - 4, ".log")) {
-      snprintf(log, sizeof log, "%s", l);
-      break;
-    }
+    if (xl_is_log(l)) found = log_nodes(p);
   }
   closedir(d);
-  FILE *f = log[0] ? fopen(log, "r") : NULL;
-  if (!f) return 0;
-  char line[1024];
-  int found = 0;
-  while (fgets(line, sizeof line, f)) {
-    const char *s = strstr(line, "TrackingCameraInit: index: ");
-    int i;
-    char dev[64];
-    if (!s || sscanf(s, "TrackingCameraInit: index: %d. video device: %63[^. \n]", &i, dev) != 2 || i < 0 || i >= NCAM) continue;
-    if (!C[i].dev[0]) found++;
-    snprintf(C[i].dev, sizeof C[i].dev, "%s", dev);
-  }
-  fclose(f);
   return found;
 }
 
