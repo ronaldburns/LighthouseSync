@@ -129,7 +129,7 @@ Rays Solver::Thin(const Rays &r) {
   return o;
 }
 
-static int SecondBest(const int *c, size_t K) {  // Score without the best station
+int SecondBest(const int *c, size_t K) {
   if (K < 2) return 0;
   int best = 0, sum = 0;
   for (size_t k = 0; k < K; k++) { sum += c[k]; best = std::max(best, c[k]); }

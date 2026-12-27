@@ -33,6 +33,7 @@ struct Setup {
   int channel[4] = {9, 13, 6, 7};
   room::Headset headset = room::kSteamFrame;
   double chance = 0;        // of a flash in any picture; 0: as the base stations' rotors turn
+  double told = 0;          // deg, how tilted the trackers say it is
 };
 
 constexpr double kStart = 1000;
@@ -62,6 +63,7 @@ class Simulation {
     raw_ = InSpace(stations_, room::Space());
     for (auto &s : raw_) s.second = {Tilt() * s.second.first, Tilt() * s.second.second};
     sync_.SetChannels(Channels(stations_));
+    if (setup.told) sync_.SetGravity(room::Rx(-setup.told / kDeg));
   }
   bool ready() const { return ready_; }
 
@@ -237,7 +239,7 @@ const Setup kSetups[] = {
     {"square", 6, kSquare, 0, 1 / 30., 0.001, true, false, true},
     {"tilted", 6, kUneven, 1, 1 / 30., 0.001, true, false, true},
     {"tilted-corner", 6, kCorner, 1, 1 / 30., 0.001, true, false, true},
-    {"tilted-too-far", 3, kUneven, 2.5, 1 / 30., 0.001, true, false, true},
+    {"tilted-far", 6, kUneven, 2.5, 1 / 30., 0.001, true, false, true},
     // the other headsets. They only look at the brightest spots, and can't tell a lamp by how often it's lit
     {"quest-pro", 3, kUneven, 0, 0, 0, false, true, true, {9, 13, 6, 7}, room::kQuestPro},
     {"quest-2", 3, kUneven, 0, 0, 0, false, true, true, {9, 13, 6, 7}, room::kQuest2},
@@ -254,9 +256,6 @@ const int kTiedSeeds[] = {17, 875};
 // ...or nearly every flash was one base station's, and two others could share them
 const Setup kShared{"shared", 0, kThree, 0, 1 / 30., 0.001, false, true, false, {1, 5, 9, 0}, room::kSteamFrame, .3};
 const int kSharedSeeds[] = {17, 76, 346};
-// From 1.5 to 2 degrees off level, the first alignment can be a wrong one. That's not far from real rooms: on two recorded
-// walks the cameras read up to 2.1 (and both aligned right)
-constexpr double kTooFar = 2;
 
 void NeverWrong(const Setup &setup, unsigned seed) {
   Simulation room(setup, seed);
@@ -272,16 +271,11 @@ void NeverWrong(const Setup &setup, unsigned seed) {
     worst = std::max(worst, last);
   });
   test::Note("%s", room.Spots().c_str());
-  if (setup.tilt >= kTooFar) {
-    test::KnownLimit(!bad && last >= 0 && last < 0.05, "tilted by %.1f degrees: wrong for %.0f s", setup.tilt, bad * 0.05);
-    test::Note(first < 0 ? "never aligned" : "aligned after %.1f s", first);
-    return;
-  }
   if (setup.headset != room::kSteamFrame && setup.clutter)  // the lamps can win for a while
     test::KnownLimit(!bad, "with lamps and no way to tell them by how often they're lit: wrong for %.0f s", bad * 0.05);
   else Check(!bad, "never wrong: a base station was %.1f cm off at most (%.1f s over %.0f cm)", worst * 100, bad * 0.05, wrong * 100);
-  // with lamps it can't leave out, it takes its time over which way round the room is
-  Check(first >= 0 && first < (setup.headset != room::kSteamFrame && setup.clutter ? 100 : 60), "aligned after %.1f s", first);
+  // with lamps it can't leave out, it takes its time over which way round the room is; far off level, it has to find that too
+  Check(first >= 0 && first < ((setup.headset != room::kSteamFrame && setup.clutter) || setup.tilt >= 2 ? 100 : 60), "aligned after %.1f s", first);
   Check(!lost, "stays aligned");
   Check(last >= 0 && last < 0.05, "%.1f cm off in the end", last * 100);
 }
@@ -305,6 +299,29 @@ void StaysLevel(unsigned seed) {
     });
   }
   Check(worst - least < 0.2, "through 8 jumps, the room tips by %.2f degrees (%.2f off level at most)", worst - least, worst);
+}
+
+// The base station OpenHouse builds its room on was put up again somewhere else, so all of it is tilted. As OpenHouse believes
+// its room more than the trackers, they say it's less than that. On a real one it was 12.1 degrees, and they said 9.7
+const Setup kPutUpAgain[] = {{"moved", 6, kUneven, 12.1, 1 / 30., 0.001, false, false, true, {9, 13, 6, 7}, room::kSteamFrame, 0, 9.7},
+                        {"moved-lamps", 6, kUneven, 12.1, 1 / 30., 0.001, true, false, true, {9, 13, 6, 7}, room::kSteamFrame, 0, 9.7},
+                        {"moved-level-right", 3, kUneven, 12.1, 1 / 30., 0.001, true, false, true, {9, 13, 6, 7}, room::kSteamFrame, 0, 12.1},
+                        {"moved-no-level", 3, kUneven, 8, 1 / 30., 0.001, false, false, true}};
+
+void StationsMoved(const Setup &setup, unsigned seed) {
+  Simulation room(setup, seed);
+  if (!room.ready()) return;
+  double right = -1, last = -1;
+  int bad = 0;
+  room.Run(200, [&](double t, const Transform &) {
+    last = room.Off();
+    if (last < 0 || last > 0.05) right = -1;
+    else if (right < 0) right = t;
+    bad += last > 0.4;
+  });
+  test::Note("%s", room.Spots().c_str());
+  Check(right >= 0 && right < 150, "right from %.0f s on (%.1f cm off in the end)", right, last * 100);
+  Check(bad * 0.05 < 60, "more than 40 cm off for %.0f s", bad * 0.05);
 }
 
 const Setup kHome{"", 0, kUneven, 0, 1 / 30., 0.001, false, true, true};
@@ -654,6 +671,9 @@ std::vector<test::Case> test::AlignmentTests() {
   for (const Setup &setup : kSetups)
     for (int seed = 1; seed <= setup.seeds; seed++)
       cases.push_back({std::string("alignment/") + setup.name + "-" + std::to_string(seed), [&setup, seed] { NeverWrong(setup, seed); }});
+  for (const Setup &setup : kPutUpAgain)
+    for (int seed = 1; seed <= setup.seeds; seed++)
+      cases.push_back({std::string("stations/") + setup.name + "-" + std::to_string(seed), [&setup, seed] { StationsMoved(setup, seed); }});
   for (int seed : kTiedSeeds) cases.push_back({"alignment/tied-" + std::to_string(seed), [seed] { NeverWrong(kTied, seed); }});
   for (int seed : kSharedSeeds) cases.push_back({"alignment/shared-" + std::to_string(seed), [seed] { NeverWrong(kShared, seed); }});
   for (int seed = 1; seed <= 6; seed++) cases.push_back({"level/after-jumps-" + std::to_string(seed), [seed] { StaysLevel(seed); }});

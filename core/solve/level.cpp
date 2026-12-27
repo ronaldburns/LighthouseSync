@@ -94,6 +94,103 @@ bool Solver::LevelFrom(const std::vector<double> &gates, V3 pivot, LevelR &out) 
   return true;
 }
 
+int Solver::StationsFit(double now) {
+  if (!has_x_) return 0;
+  std::vector<std::string> keys;
+  std::vector<V3> S, Z;
+  Stations(keys, S, Z);
+  std::vector<int> cells;
+  Support(x_, S, Z, Thin(Bright(GetRays(std::max(now - ACQ_COLD, since_)))), INLIER, cells);
+  return (int)std::count_if(cells.begin(), cells.end(), [](int c) { return c >= LEVEL_CELLS; });
+}
+
+bool Solver::FindLevel(double now, V3 pivot, LevelR &out, int &support) {
+  std::vector<std::string> keys;
+  std::vector<V3> S0, Z0;
+  Stations(keys, S0, Z0);
+  const size_t K = S0.size();
+  if (K < (size_t)LEVEL_STATIONS) return false;
+  const Rays r = Thin(Bright(GetRays(std::max(now - ACQ_COLD, since_))));
+  if (r.size() < kAcqMinRays) return false;
+  struct Own {  // random numbers of its own: what Acquire comes to doesn't depend on whether this ran
+    std::mt19937_64 &a, &b;
+    Own(std::mt19937_64 &a, std::mt19937_64 &b) : a(a), b(b) { std::swap(a, b); }
+    ~Own() { std::swap(a, b); }
+  } own(rng_, find_rng_);
+  // Every other call starts from the level as it is, the ones between from 5 deg off it six ways, then 10 deg eight ways.
+  M3 L0;
+  if (const int n = find_n_++; n % 2) {
+    const int k = n / 2 % 14;
+    const double by = (k < 6 ? 5 : 10) / kDeg, way = k < 6 ? k * kPi / 3 : (k - 6) * kPi / 4;
+    L0 = Tilt(by * std::cos(way), by * std::sin(way));
+  }
+  std::vector<V3> S(K), Z(K);
+  auto level = [&](const M3 &L) {
+    for (size_t k = 0; k < K; k++) { S[k] = pivot + L * (S0[k] - pivot); Z[k] = L * Z0[k]; }
+  };
+  level(L0);
+  std::vector<X4> H;
+  Hypotheses(r, S, H, 1500);
+  if (H.empty()) return false;
+  std::vector<int> sub(r.size()), c;
+  for (size_t i = 0; i < sub.size(); i++) sub[i] = (int)i;
+  std::shuffle(sub.begin(), sub.end(), rng_);
+  sub.resize(std::min<size_t>(sub.size(), 250));
+  BatchSupport(H, S, Z, r, sub, FIND_GATE, c);
+  std::vector<std::pair<int, size_t>> by;
+  for (size_t i = 0; i < H.size(); i++) by.push_back({-SecondBest(&c[i * K], K), i});
+  std::sort(by.begin(), by.end());
+  std::vector<X4> start;
+  for (auto &b : by) {
+    if (start.size() >= FIND_TRY) break;
+    const X4 &x = H[b.second];
+    if (std::none_of(start.begin(), start.end(), [&](const X4 &o) { return Apart(x, o, S) < kFindApart; })) start.push_back(x);
+  }
+  struct Found { X4 x; M3 L; int score; double med; int held; std::vector<V3> at; };
+  std::vector<Found> found;
+  for (X4 x : start) {
+    M3 L = L0;
+    FitR f;
+    for (double gate : {6.0, 3.0, 1.5, 0.6}) {
+      level(L);
+      f = Fit(x, S, Z, r, now, gate, nullptr, &pivot, DimGate());
+      if (!f.ok) break;
+      x = f.x;
+      L = f.tilt * L;
+    }
+    if (!f.ok || !f.cond) continue;
+    level(L);
+    Support(x, S, Z, r, INLIER, c);
+    int held = 0;
+    for (int n : c) held += n >= LEVEL_CELLS;
+    if (held < LEVEL_STATIONS || MotionDenies(x)) continue;
+    std::vector<V3> P, Zq;
+    Predict(x, S, Z, P, Zq);
+    std::vector<double> in;
+    for (size_t n = 0; n < r.size(); n++) {
+      int k; double a;
+      Nearest(P, Zq, r.O[n], r.D[n], k, a);
+      if (a < INLIER) in.push_back(a);
+    }
+    found.push_back({x, L, Score(c), Median(in), held, P});
+  }
+  if (found.empty()) return false;
+  auto best = std::max_element(found.begin(), found.end(), [](const Found &a, const Found &b) { return a.score < b.score; });
+  if (best->score < FIND_SCORE * (Starved(r) ? 2 : 1) || best->med > LEVEL_MED) return false;
+  for (const Found &f : found) {  // another one that puts the stations elsewhere and fits half as well: not sure
+    double apart = 0;
+    for (size_t k = 0; k < K; k++) apart = std::max(apart, norm(f.at[k] - best->at[k]));
+    if (apart > kMirrorSame && f.score * kBeat > best->score) return false;
+  }
+  out.x = best->x;
+  out.tilt = best->L;
+  out.stations = best->held;
+  out.med = best->med;
+  out.sd = 0;
+  support = best->score;
+  return true;
+}
+
 // Two stations: a tilt about the line through them moves neither; a tilt across it raises one and lowers the other.
 bool Solver::LevelAxis(V3 pivot, V3 axis, AxisR &out) {
   if (!has_x_) return false;

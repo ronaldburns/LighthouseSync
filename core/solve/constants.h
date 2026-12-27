@@ -75,6 +75,12 @@ constexpr int LEVEL_SLICES = 4;
 constexpr int LEVEL_SLICES_MIN = 3;
 constexpr size_t LEVEL_SLICE_RAYS = 50;
 
+// The search for an alignment together with the tilt (Solver::FindLevel).
+constexpr double FIND_GATE = 3.0;    // deg. A tilt moves a third station this far or more from where two put it.
+constexpr size_t FIND_TRY = 24;      // alignments whose tilt is fitted, kFindApart from one another.
+constexpr double kFindApart = 0.5;   // m
+constexpr int FIND_SCORE = 2 * ACQ;  // thinned support it needs: a free tilt fits lamps more easily.
+
 // The drift meter: a sighting's miss is measured again kMeterAfter s after it came.
 constexpr double kMeterAfter = 30.0;  // s
 

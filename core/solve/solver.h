@@ -137,6 +137,10 @@ class Solver {
   // The camera level: a refit with the stations tilted about pivot (reference frame).
   bool Level(V3 pivot, LevelR &out);
   bool LevelFrom(const std::vector<double> &gates, V3 pivot, LevelR &out);  // with these gates (deg), one after the other
+  // No alignment fits, because the stations are tilted against the headset: looks for one together with the tilt, three or
+  // more stations. Each call also starts from another tilt, so it can be off by up to 13 deg. support: as in Acquire.
+  bool FindLevel(double now, V3 pivot, LevelR &out, int &support);
+  int StationsFit(double now);  // how many stations have sightings that fit the alignment
   bool LevelAxis(V3 pivot, V3 axis, AxisR &out);  // two stations: the tilt about the axis across them
   void Relevel(const X4 &x);  // the alignment for the stations after a level step
 
@@ -211,6 +215,8 @@ class Solver {
     double other_t = 0;
   } last_;  // the last Jump or Nudge and what was before it, for TakeBack
   int picks_ = 0;
+  int find_n_ = 0;  // calls of FindLevel
+  std::mt19937_64 find_rng_{1};
   // The headset space moved by J: the rays and camera frames before t, the alignments held and the held heights go along.
   void Move(double t, double yaw, V3 T);
   void SightingsFrom(double t);
@@ -267,6 +273,8 @@ class Solver {
                    RotorId &o) const;
   void CheckLayout(const std::vector<std::string> &keys, const std::vector<V3> &S, const std::vector<V3> &Z);
 };
+
+int SecondBest(const int *c, size_t K);  // the sum of c without its largest: a hypothesis' support
 
 // Yaw and translation taking the points S onto Q, least squares.
 Alignment YawFit(const std::vector<V3> &S, const std::vector<V3> &Q);

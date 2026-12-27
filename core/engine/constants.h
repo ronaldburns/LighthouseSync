@@ -108,7 +108,16 @@ constexpr double kLevelBody = 1.0;     // m
 constexpr double kLevelEvery = 60.0;   // s
 constexpr int kLevelMemory = 60;       // readings
 constexpr double kLevelJump = 0.6;     // deg
-constexpr double kLevelMaxHeld = 10.0;  // deg
+constexpr double kLevelMaxHeld = 30.0;  // deg
+// Without an alignment that fits three stations: the search together with the tilt (EngineCore::FindStep). Two results
+// in a row that agree are taken.
+constexpr double kFindAfter = 20.0;        // s without a lock
+constexpr double kFindEvery = 3.0;         // s
+constexpr double kFindEveryLocked = 15.0;  // s, with a lock on two stations
+constexpr double kFindSame = 0.15;         // m
+constexpr double kFindSameDeg = 0.5;       // deg
+constexpr double kLevelOverrule = 1.2;     // deg. The cameras' level is taken instead of gravity's from this far on.
+constexpr double kLevelAgree = 0.5;        // deg. The gravity level is taken again once it's this near the cameras'.
 // A reading whose spread (Solver::LevelR::sd) exceeds kLevelSd is left out.
 constexpr double kLevelSd = 0.15;      // deg
 

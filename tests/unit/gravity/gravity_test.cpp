@@ -155,6 +155,28 @@ TEST_CASE("a still device in three orientations gives the gravity direction") {
   CHECK(ev.Count("gravity.no_calibration") == 0);
 }
 
+TEST_CASE("a room tilted far, as when a base station it's built on was put up again") {
+  for (double deg : {12.0, 20.0}) {
+    Events ev;
+    GravityFilter f("", &ev);
+    f.SetCalibration([](const std::string &, const std::string &, ImuCalibration *c) {
+      *c = IdentityCalibration();
+      return true;
+    });
+    SimDevice d{1, "LHR-00000001", "LHR-00000009", [](double t) {
+                  return t < 40 ? Quat() : t < 80 ? AxisAngle({1, 0, 0}, 1.5) : AxisAngle({0, 0, 1}, -1.2);
+                }};
+    f.SetDevice(d.id, d.serial, d.receiver);
+    Run(f, {d}, 120, UpFor(deg));
+    GravityFit fit = f.LastFit();
+    CHECK(fit.ok);
+    CHECK(fit.state == 0);
+    CHECK(fit.g == doctest::Approx(kG).epsilon(0.005));
+    CHECK(std::fabs(fit.tz * kDeg - deg) < 0.1);
+    CHECK(std::fabs(fit.tx * kDeg) < 0.1);
+  }
+}
+
 TEST_CASE("a turning device without a known clock gives no windows") {
   GravityFilter f("", nullptr);
   f.SetCalibration([](const std::string &, const std::string &, ImuCalibration *c) {
@@ -388,6 +410,16 @@ TEST_CASE("offsets file round trip") {
     CHECK(std::fabs(a.sd - b.sd) <= 5e-6);
     CHECK(b.when == "T0");
   }
+}
+
+TEST_CASE("offsets no accelerometer has are left out of the file") {
+  TempDir dir;
+  REQUIRE(WriteFileAtomic(dir.File("gravity.json"), "{\"version\": 1, \"offsets\": {"
+                          "\"0000000a\": {\"o\": [-0.25, 0.41, -0.19], \"sd\": 0.049, \"when\": \"T0\"},"
+                          "\"0000000b\": {\"o\": [-0.02, 0.05, -0.21], \"sd\": 0.013, \"when\": \"T0\"}}}"));
+  GravityFilter f(dir.Dir(), nullptr);
+  CHECK(f.KeptOffsets().count("0000000a") == 0);
+  CHECK(f.KeptOffsets().count("0000000b") == 1);
 }
 
 TEST_CASE("invalid offsets file") {
