@@ -747,9 +747,8 @@ struct App : Actions {
   void LoadModels() {
     std::vector<std::string> names;
     for (const Device &d : m.devices) {
-      auto own = m.shapes.find(d.shape);
-      if (!d.shape.empty() && own == m.shapes.end()) names.push_back(d.shape);
-      else if (d.kind == kDevHmd && (d.shape.empty() || !own->second)) names.push_back("generic_hmd");
+      if (!d.shape.empty()) names.push_back(d.shape);
+      if (d.kind == kDevHmd && ui::ShapeOf(m, d) == room::Plain(room::kPlainHeadset).get()) names.push_back("generic_hmd");
     }
     models.Load(vr::VRRenderModels(), names, m.now, m.shapes);
   }
@@ -1173,11 +1172,10 @@ struct App : Actions {
         m.have_usb = ReadUsbDongles(m.usb);
       }
 
-      // draw what's visible: quickly after input (hover, presses), 30 times a second while the tracking view or the
-      // cameras are on screen (they move), a few times a second otherwise
+      // draw what's visible: quickly after input (hover, presses), and as often as the page needs otherwise
       bool desk_busy = m.now - desk_input < 0.6, vr_busy = m.now - vr_input < 0.6;
-      double desk_every = desk_busy ? 1 / 60. : ui::Live(desk_view.page) ? 1 / 30. : 0.2;
-      double vr_every = vr_busy ? 1 / 45. : ui::Live(vr_view.page) ? 1 / 30. : 0.2;
+      double desk_every = desk_busy ? 1 / 60. : ui::Every(desk_view.page, GetForegroundWindow() == hwnd);
+      double vr_every = vr_busy ? 1 / 45. : ui::Every(vr_view.page, true);
       bool desk_vis = hwnd && IsWindowVisible(hwnd) && !IsIconic(hwnd);
       if (desk_vis && (desk_drawn < 0 || m.now - desk_drawn >= desk_every)) DrawDesktop();
       bool vr_vis = vr_up && vr::VROverlay()->IsOverlayVisible(page.main);

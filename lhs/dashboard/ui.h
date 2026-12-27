@@ -19,6 +19,7 @@ struct View {
   room::Turn turn, turn_to;   // the 3D room as it is now, and as it will be in a moment
   room::Box shown, shown_to;  // the part of the room it shows
   float too_big = 0;          // seconds
+  bool tapped = false;        // the last press on it was let go without having moved
   room::Fit fit;
   float fit_w = 0, fit_h = 0;
   room::Picture picture;
@@ -26,8 +27,12 @@ struct View {
   float around = 0;           // the azimuth in the middle of that view
 };
 
-// pages that show something moving, drawn 30 times a second
-inline bool Live(int page) { return page == kTracking || page == kCameras; }
+// The seconds from one drawing of a page to the next. Two of them show something moving. used: its window is the one in
+// use, not one next to a game
+inline double Every(int page, bool used) {
+  if (page == kTracking) return used ? 1 / 30. : 1 / 10.;
+  return page == kCameras ? 1 / 30. : 0.2;
+}
 
 // the frame's whole window, filling the display
 void Draw(Model &m, View &v, Actions &a);

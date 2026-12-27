@@ -187,6 +187,23 @@ void Thinning() {
   Check(!MeshMaker().Done(), "nothing gives no model");
 }
 
+void ThinTextures() {
+  for (auto size : {std::pair<int, int>{2048, 1}, {1, 2048}, {4096, 2}, {3, 1500}, {700, 699}}) {
+    const auto [w, h] = size;
+    std::vector<uint8_t> px((size_t)w * h * 4, 20);
+    px.resize(px.size() + 4096 * 64, 250);  // what a read outside of it would find
+    MeshMaker made;
+    const Mesh ball = Ball(4, 0.1f);
+    made.Texture(1, px.data(), w, h);
+    made.Add(ball.v, ball.idx, nullptr, 1);
+    const MeshPtr m = made.Done();
+    int wrong = 0;
+    for (const swr::Image &s : m->skin)
+      for (uint32_t c : s.px) wrong += c != 0xFF141414u;
+    Check(!m->skin.empty() && !wrong && m->skin[0].w >= 1 && m->skin[0].h >= 1, "a skin of %d x %d becomes %d x %d, with nothing from outside it", w, h, m->skin[0].w, m->skin[0].h);
+  }
+}
+
 uint32_t Middle(const swr::Image &i, const Thing &t) { return i.px[(size_t)((t.y0 + t.y1) / 2) * i.w + (size_t)((t.x0 + t.x1) / 2)]; }
 int R(uint32_t c) { return c & 255; }
 int B(uint32_t c) { return c >> 16 & 255; }
@@ -251,6 +268,79 @@ void Depth() {
   Check(still.drawn == 3 && still.floors == 1, "only the one that moved");
   still.Draw(s, Look(s.box, {5, 0}, {6, 150, 100}, 300), 300, 200, 1, 10);
   Check(still.drawn == 5 && still.floors == 2, "all of it when the view turns");
+}
+
+// Devices worn on one body, in a big room seen from the start view
+void Neighbors() {
+  Scene s;
+  s.box = {{-3.25f, 0, -3}, {3.25f, 2.5f, 2.75f}};
+  auto add = [&](PlainShape p, Vec at, float least) {
+    Thing t;
+    t.mesh = Plain(p).get(), t.at = at, t.least = least;
+    s.things.push_back(t);
+  };
+  add(kPlainHeadset, {0.2f, 1.65f, 0.1f}, 61);
+  add(kPlainController, {0.6f, 1.1f, 0}, 47), add(kPlainController, {-0.3f, 1.1f, 0}, 47);
+  for (Vec p : {Vec{0.15f, 1.35f, 0}, Vec{0.1f, 1, 0.15f}, Vec{0.35f, 0.5f, 0.1f}, Vec{0, 0.5f, 0.1f}, Vec{0.35f, 0.1f, 0.3f}, Vec{0, 0.1f, 0.2f}}) add(kPlainTracker, p, 33);
+  add(kPlainTracker, {-2.8f, 0.1f, -2.2f}, 33);  // one put down far from the others
+  const float w = 585, h = 652, f = Focal(w, h);
+  for (float zoom : {1.f, 2.f, 6.f}) {
+    Turn t;
+    t.zoom = zoom;
+    const Eye e = Look(s.box, t, FitBox(s.box, t, f, 34, 50, w - 34, h - 48), f);
+    const std::vector<float> size = Picture::Sizes(s, e);
+    int small = 0, before = 0, after = 0;
+    for (size_t i = 0; i < size.size(); i++) {
+      const Vec a = e.Show(s.things[i].at);
+      small += size[i] < s.things[i].mesh->size * f / a.z * 0.999f;
+      for (size_t k = 0; k < i; k++) {  // whose middles are nearer than they are wide
+        const Vec b = e.Show(s.things[k].at);
+        const float apart = hypotf(a.x - b.x, a.y - b.y);
+        before += apart < (s.things[i].least + s.things[k].least) * 0.4f;
+        after += apart < (size[i] + size[k]) * 0.4f;
+      }
+    }
+    Check(!small, "%g times: none is smaller than it really is", zoom);
+    if (zoom == 1) Check(before > 12 && after < before / 2, "in the whole room %d pairs would cover each other, now it's %d", before, after);
+    if (zoom == 1) Check(size.back() >= 33 * 0.8f, "one on its own is as large as before (%.0f pixels)", size.back());
+    if (zoom == 2) Check(!after, "nearer none do");
+  }
+}
+
+void Big() {
+  Scene s;
+  s.box = TheRoom();
+  s.have_area = true;
+  s.area[0] = {-1.5f, 0, -1}, s.area[1] = {1.5f, 0, -1}, s.area[2] = {1.5f, 0, 1}, s.area[3] = {-1.5f, 0, 1};
+  Thing t;
+  t.mesh = Plain(kPlainTracker).get(), t.at = {0.5f, 1, 0}, t.least = 40;
+  s.things = {t};
+  // the same view just under and over the size from which the floor is drawn at half of it
+  const int w = 1500, h0 = (int)(kBig / w), h1 = h0 + 2;
+  Picture a, b;
+  const Fit fit{6, 750, 500};
+  const swr::Image &x = a.Draw(s, Look(s.box, Turn(), fit, 1500), w, h0, 1, 0), &y = b.Draw(s, Look(s.box, Turn(), fit, 1500), w, h1, 1, 0);
+  double off = 0, most = 0;
+  for (int i = 0; i < w * (h0 - 4); i++)
+    for (int k = 0; k < 24; k += 8) {
+      const double d = abs((int)(x.px[i] >> k & 255) - (int)(y.px[i] >> k & 255));
+      off += d, most = std::max(most, d);
+    }
+  off /= (double)w * h0 * 3;
+  Check(off < 1.5, "a big picture looks like a smaller one: %.2f of 255 apart, %g at most", off, most);
+
+  // moving a device leaves nothing behind
+  s.things[0].at.x -= 0.8f;
+  b.Draw(s, Look(s.box, Turn(), fit, 1500), w, h1, 1, 0);
+  Picture fresh;
+  const swr::Image &z = fresh.Draw(s, Look(s.box, Turn(), fit, 1500), w, h1, 1, 0);
+  Check(y.px == z.px && b.floors == 1, "after a device moved, the picture is the same as a new one");
+}
+
+void HowOften() {
+  Check(ui::Every(ui::kTracking, true) <= 1 / 30. + 1e-9, "30 times a second in the window in use");
+  Check(ui::Every(ui::kTracking, false) >= 0.1 - 1e-9 && ui::Every(ui::kTracking, false) < 0.2, "10 times next to a game");
+  Check(ui::Every(ui::kOverview, true) >= 0.2 - 1e-9, "the pages that don't move less often");
 }
 
 void MissingModel() {
@@ -357,12 +447,27 @@ void SteamVrsModels() {
   Check(got.count("nothing") && !got["nothing"], "one SteamVR doesn't have is remembered as missing");
   Check(f.out == 0, "everything SteamVR gave out went back");
   f.stuck = true;
-  loader.Load(&f, {"slow"}, now, got);
-  loader.Load(&f, {"slow"}, now + 10, got);
-  Check(!got.count("slow"), "a slow one gets time");
-  loader.Load(&f, {"slow"}, now + 60, got);
+  auto wait = [&](double seconds) {
+    for (const double end = now + seconds; now < end;) loader.Load(&f, {"slow"}, now += 0.02, got);
+  };
+  wait(10);
+  now += 600;  // the page is left, and comes back
+  wait(10);
+  Check(!got.count("slow"), "a slow one gets time, and the time the page was away doesn't count");
+  wait(15);
   Check(got.count("slow") && !got["slow"], "but not forever");
-  got.clear(), f.stuck = false, f.asked.clear();
+  f.stuck = false;
+  wait(20);
+  Check(!got["slow"], "it isn't asked for again at once");
+  now += 300;
+  for (int i = 0; i < 2000 && !got["slow"]; i++) wait(0.02), Sleep(1);
+  Check(got["slow"] != nullptr, "but after some minutes, and then it's there");
+  got["gone"] = nullptr;
+  f.known["gone"] = -1;
+  loader.Stop(&f);
+  for (int i = 0; i < 2000 && !got["gone"]; i++) loader.Load(&f, {"gone"}, now += 0.02, got), Sleep(1);
+  Check(got["gone"] != nullptr, "SteamVR started again: what was missing is looked for again");
+  got.clear(), f.asked.clear();
   for (int i = 0; i < 5; i++) loader.Load(&f, {"tracker"}, now, got);
   loader.Stop(&f);
   Check(f.out == 0, "SteamVR quits in the middle of it: nothing is kept");
@@ -486,7 +591,21 @@ void Pointer(bool vr) {
 
   p.Move(mid);
   p.Frames(60);
-  p.Click(), p.Press(true), p.Move({mid.x + 2, mid.y + 1}), p.Press(false);
+  float last = p.v.turn.yaw;
+  bool turned = true;
+  for (int i = 0; i < 4; i++) {  // drags as fast as clicks, each from the same place
+    p.Press(true), p.Move({mid.x + 30, mid.y}), p.Move({mid.x + 60, mid.y}), p.Press(false), p.Move(mid);
+    turned = turned && p.v.turn.yaw < last - 5;
+    last = p.v.turn.yaw;
+  }
+  p.Frames(60);
+  Check(turned && p.v.turn.yaw == last && p.v.turn.zoom == kFarthest, "quick drags each turn it, and none goes back to the start");
+  p.Click(), p.Press(true), p.Move({mid.x + 60, mid.y}), p.Press(false), p.Frames(60);
+  Check(p.v.turn.yaw < last - 5 && p.v.turn.zoom == kFarthest, "a click and a quick drag neither");
+  p.Move(mid), p.Frames(60);
+  p.Click(), p.Press(true), p.Move({mid.x + 2, mid.y + 1});
+  Check(p.v.turn.zoom == kFarthest, "the second press alone does nothing yet");
+  p.Press(false);
   p.Frames(90);
   Check(Close(remainderf(p.v.turn.yaw - start.yaw, 360), 0) && p.v.turn.up == start.up && p.v.turn.zoom == 1, "a double click goes back to the start");
 
@@ -520,6 +639,21 @@ void Pointer(bool vr) {
   Check(p.v.shown.hi.x >= 4, "back for a second, the picture waits");
   p.Frames(240);
   Check(p.v.shown.hi.x < 2 && Close(p.v.fit.away, fit.away, 0.01f), "back for longer, it's as before");
+  // SteamVR can say anything about a device it lost
+  const float bad[] = {INFINITY, -INFINITY, NAN, 1e30f};
+  for (float b : bad)
+    for (int where = 0; where < 3; where++) {
+      Device &d = p.m.devices[5 + where];
+      const Device was = d;
+      (where < 2 ? d.p[where * 2] : d.R[4]) = b;
+      for (int view : {0, 1}) p.v.track_view = view, p.Frames(3);
+      p.v.track_view = 0;
+      const Vec size = p.v.shown.hi - p.v.shown.lo;
+      Check(Len(size) > 3 && Len(size) < 9 && p.v.fit.away > 1 && p.v.fit.away < 30, "a pose with %g in it: the room is %.1f m", b, Len(size));
+      d = was;
+    }
+  p.Frames(60);
+  Check(Close(p.v.fit.away, fit.away, 0.01f), "and nothing is left of it");
   p.m.devices.clear(), p.m.vr = false;
   p.Frames(3);
   p.v.track_view = 1;
@@ -531,6 +665,7 @@ void Pointer(bool vr) {
 
 std::vector<test::Case> test::TrackingViewTests() {
   return {{"tracking-view/projection", Projection}, {"tracking-view/clipping", Clipping}, {"tracking-view/angles", Angles}, {"tracking-view/in-frame", InFrame},
-          {"tracking-view/thinning", Thinning}, {"tracking-view/depth", Depth}, {"tracking-view/missing-model", MissingModel}, {"tracking-view/steamvr-models", SteamVrsModels},
+          {"tracking-view/thinning", Thinning}, {"tracking-view/thin-textures", ThinTextures}, {"tracking-view/neighbors", Neighbors}, {"tracking-view/big", Big}, {"tracking-view/how-often", HowOften},
+          {"tracking-view/depth", Depth}, {"tracking-view/missing-model", MissingModel}, {"tracking-view/steamvr-models", SteamVrsModels},
           {"tracking-view/mouse", [] { Pointer(false); }}, {"tracking-view/laser-pointer", [] { Pointer(true); }}};
 }

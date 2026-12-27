@@ -4,6 +4,7 @@
 #include <objbase.h>
 #include <wincodec.h>
 
+#include <array>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -119,9 +120,10 @@ void Obj(const fs::path &dir, const std::string &file, room::MeshMaker &to, std:
   std::vector<room::Vertex> v;
   std::vector<uint32_t> idx;
   Material now;
+  std::map<std::array<long, 3>, uint32_t> same;  // corners that several triangles have
   auto flush = [&] {
     if (!idx.empty()) to.Add(v, idx, nullptr, now.texture);
-    v.clear(), idx.clear();
+    v.clear(), idx.clear(), same.clear();
   };
   std::istringstream in(obj);
   std::string line, word;
@@ -161,8 +163,9 @@ void Obj(const fs::path &dir, const std::string &file, room::MeshMaker &to, std:
         if (i[1] && at(i[1], uv.size()) < uv.size()) q.u = uv[at(i[1], uv.size())].first, q.v = uv[at(i[1], uv.size())].second;
         if (i[2] && at(i[2], n.size()) < n.size()) q.n = n[at(i[2], n.size())];
         q.c = now.c;
-        face.push_back((uint32_t)v.size());
-        v.push_back(q);
+        const auto had = same.emplace(std::array<long, 3>{i[0], i[1], i[2]}, (uint32_t)v.size());
+        face.push_back(had.first->second);
+        if (had.second) v.push_back(q);
       }
       for (size_t k = 2; k < face.size(); k++) idx.insert(idx.end(), {face[0], face[k - 1], face[k]});
     } else if (!strncmp(s, "usemtl ", 7)) {

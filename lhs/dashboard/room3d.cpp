@@ -33,11 +33,11 @@ const float kDither[4][4] = {{0.03f, 0.53f, 0.16f, 0.66f}, {0.78f, 0.28f, 0.91f,
 
 // c over the pixel, a: 0 to 1
 inline void Mix(uint32_t &px, ImU32 c, float a, float dither) {
-  auto ch = [&](int s) {
-    const float d = (float)((px >> s) & 255);
-    return (uint32_t)std::clamp(d + ((float)((c >> s) & 255) - d) * a + dither, 0.f, 255.f) << s;
-  };
-  px = (px & 0xFF000000u) | ch(0) | ch(8) | ch(16);
+  const __m128i none = _mm_setzero_si128();
+  auto wide = [&](uint32_t v) { return _mm_cvtepi32_ps(_mm_unpacklo_epi16(_mm_unpacklo_epi8(_mm_cvtsi32_si128((int)v), none), none)); };
+  const __m128 under = wide(px), out = _mm_add_ps(_mm_add_ps(under, _mm_mul_ps(_mm_sub_ps(wide(c), under), _mm_set1_ps(a))), _mm_set1_ps(dither));
+  const __m128i w = _mm_packs_epi32(_mm_cvttps_epi32(out), none);
+  px = (px & 0xFF000000u) | ((uint32_t)_mm_cvtsi128_si32(_mm_packus_epi16(w, none)) & 0xFFFFFFu);
 }
 
 struct F4 {
@@ -77,9 +77,9 @@ struct FloorRow {
   }
 };
 
-// a triangle whose colour fades from corner to corner
+// a triangle whose colour fades from corner to corner, in the rows from..to
 struct Fade { float x, y, a; };
-void FadeTriangle(swr::Image &img, Fade p, Fade q, Fade r, ImU32 c) {
+void FadeTriangle(swr::Image &img, Fade p, Fade q, Fade r, ImU32 c, int from, int to) {
   if (q.y < p.y) std::swap(p, q);
   if (r.y < q.y) std::swap(q, r);
   if (q.y < p.y) std::swap(p, q);
@@ -87,7 +87,7 @@ void FadeTriangle(swr::Image &img, Fade p, Fade q, Fade r, ImU32 c) {
   if (fabsf(area) < 1e-3f) return;
   const float ax = ((q.a - p.a) * (r.y - p.y) - (r.a - p.a) * (q.y - p.y)) / area;
   const float ay = ((r.a - p.a) * (q.x - p.x) - (q.a - p.a) * (r.x - p.x)) / area;
-  const int y0 = std::max(0, (int)ceilf(p.y - 0.5f)), y1 = std::min(img.h, (int)ceilf(r.y - 0.5f));
+  const int y0 = std::max(from, (int)ceilf(p.y - 0.5f)), y1 = std::min(to, (int)ceilf(r.y - 0.5f));
   for (int y = y0; y < y1; y++) {
     const float yy = y + 0.5f;
     float xl = p.x + (r.x - p.x) * (yy - p.y) / (r.y - p.y);
@@ -96,8 +96,20 @@ void FadeTriangle(swr::Image &img, Fade p, Fade q, Fade r, ImU32 c) {
     const int x0 = std::max(0, (int)ceilf(xl - 0.5f)), x1 = std::min(img.w, (int)ceilf(xr - 0.5f));
     float a = p.a + (x0 + 0.5f - p.x) * ax + (yy - p.y) * ay;
     uint32_t *row = &img.px[(size_t)y * img.w];
-    for (int x = x0; x < x1; x++, a += ax)
-      if (a > 0) Mix(row[x], c, a, kDither[y & 3][x & 3]);
+    const float *dither = kDither[y & 3];
+    int x = x0;
+    F4 a4(_mm_setr_ps(a, a + ax, a + 2 * ax, a + 3 * ax));
+    const F4 d4(_mm_setr_ps(dither[x & 3], dither[(x + 1) & 3], dither[(x + 2) & 3], dither[(x + 3) & 3]));
+    for (; x + 4 <= x1; x += 4, a4 = a4 + F4(4 * ax)) {
+      const __m128i under = _mm_loadu_si128((const __m128i *)(row + x)), low = _mm_set1_epi32(255);
+      const F4 k = Max(a4, 0.f), rr = _mm_cvtepi32_ps(_mm_and_si128(under, low)), gg = _mm_cvtepi32_ps(_mm_and_si128(_mm_srli_epi32(under, 8), low)),
+               bb = _mm_cvtepi32_ps(_mm_and_si128(_mm_srli_epi32(under, 16), low));
+      const __m128i ri = _mm_cvttps_epi32((rr + (F4(Red(c)) - rr) * k + d4).v), gi = _mm_cvttps_epi32((gg + (F4(Green(c)) - gg) * k + d4).v),
+                    bi = _mm_cvttps_epi32((bb + (F4(Blue(c)) - bb) * k + d4).v);
+      _mm_storeu_si128((__m128i *)(row + x), _mm_or_si128(_mm_or_si128(ri, _mm_slli_epi32(gi, 8)), _mm_or_si128(_mm_slli_epi32(bi, 16), _mm_set1_epi32((int)0xFF000000u))));
+    }
+    for (a += (x - x0) * ax; x < x1; x++, a += ax)
+      if (a > 0) Mix(row[x], c, a, dither[x & 3]);
   }
 }
 
@@ -122,7 +134,7 @@ void ThinLine(swr::Image &img, Vec a, Vec b, float wide, ImU32 c, float alpha) {
 
 // What's on the floor around a place: paint(pixel, distance, a pixel's size there, dither), in metres
 template <class Paint>
-void OnFloor(swr::Image &img, const Eye &e, Vec at, float reach, Paint paint) {
+void OnFloor(swr::Image &img, const Eye &e, Vec at, float reach, Area &drawn, Paint paint) {
   float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
   for (int i = 0; i < 4; i++) {
     const Vec s = e.See({at.x + (i & 1 ? reach : -reach), 0, at.z + (i & 2 ? reach : -reach)});
@@ -130,13 +142,13 @@ void OnFloor(swr::Image &img, const Eye &e, Vec at, float reach, Paint paint) {
     const Vec q = e.Put(s);
     x0 = std::min(x0, q.x), x1 = std::max(x1, q.x), y0 = std::min(y0, q.y), y1 = std::max(y1, q.y);
   }
-  if (x1 < 0 || y1 < 0 || x0 > img.w || y0 > img.h) return;
-  const int a = std::max(0, (int)x0), b = std::min(img.w, (int)x1 + 2);
+  const Area a = Area::Of(x0, y0, x1, y1, img.w, img.h);
+  drawn.Add(a);
   FloorRow f;
-  for (int y = std::max(0, (int)y0); y < std::min(img.h, (int)y1 + 2); y++) {
+  for (int y = a.y0; y < a.y1; y++) {
     if (!f.Of(e, y)) continue;
     const float up = f.t / e.f;
-    for (int x = a; x < b; x++) {
+    for (int x = a.x0; x < a.x1; x++) {
       const float X = f.x + f.dx * x, Z = f.z + f.dz * x, px = X - at.x, pz = Z - at.z, d = sqrtf(px * px + pz * pz);
       if (d > reach) continue;
       const float gx = d > 1e-5f ? px / d : 1, gz = d > 1e-5f ? pz / d : 0;
@@ -145,6 +157,53 @@ void OnFloor(swr::Image &img, const Eye &e, Vec at, float reach, Paint paint) {
       paint(img.px[(size_t)y * img.w + x], d, sqrtf(along * along + down * down), kDither[y & 3][x & 3]);
     }
   }
+}
+
+// f(from, to) for the rows 0 to n, on a few threads. Never more than four: a game may be running
+template <class F>
+void Rows(int n, F f) {
+  const int parts = std::clamp(n / 32, 1, 4);
+  int part[4];
+  std::iota(part, part + parts, 0);
+  std::for_each(std::execution::par, part, part + parts, [&](int i) { f(n * i / parts, n * (i + 1) / parts); });
+}
+
+template <class F>
+void EachRow(int n, F f) {
+  Rows(n, [&](int from, int to) {
+    for (int y = from; y < to; y++) f(y);
+  });
+}
+
+// twice as big, smooth between the pixels
+void Double(const swr::Image &from, swr::Image &to) {
+  Rows(to.h, [&](int y0, int y1) {
+    std::vector<uint32_t> line(from.w + 2);
+    for (int y = y0; y < y1; y++) {
+      const int a = std::min(y / 2, from.h - 1), b = std::clamp(y & 1 ? a + 1 : a - 1, 0, from.h - 1);
+      const uint32_t *pa = &from.px[(size_t)a * from.w], *pb = &from.px[(size_t)b * from.w];
+      int x = 0;
+      for (; x + 4 <= from.w; x += 4) {
+        const __m128i va = _mm_loadu_si128((const __m128i *)(pa + x)), vb = _mm_loadu_si128((const __m128i *)(pb + x));
+        _mm_storeu_si128((__m128i *)(&line[1] + x), _mm_avg_epu8(va, _mm_avg_epu8(va, vb)));
+      }
+      auto mix = [](uint32_t p, uint32_t q) { return ((p | q) - (((p ^ q) >> 1) & 0x7F7F7F7Fu)); };  // the average, rounded up as above
+      for (; x < from.w; x++) line[1 + x] = mix(pa[x], mix(pa[x], pb[x]));
+      line[0] = line[1], line[from.w + 1] = line[from.w];
+      uint32_t *out = &to.px[(size_t)y * to.w];
+      for (x = 0; x + 8 <= to.w; x += 8) {
+        const uint32_t *p = &line[1 + x / 2];
+        const __m128i m = _mm_loadu_si128((const __m128i *)p), l = _mm_loadu_si128((const __m128i *)(p - 1)), r = _mm_loadu_si128((const __m128i *)(p + 1));
+        const __m128i even = _mm_avg_epu8(m, _mm_avg_epu8(m, l)), odd = _mm_avg_epu8(m, _mm_avg_epu8(m, r));
+        _mm_storeu_si128((__m128i *)(out + x), _mm_unpacklo_epi32(even, odd));
+        _mm_storeu_si128((__m128i *)(out + x + 4), _mm_unpackhi_epi32(even, odd));
+      }
+      for (; x < to.w; x++) {
+        const uint32_t *p = &line[1 + std::min(x / 2, from.w - 1)];
+        out[x] = mix(*p, mix(*p, x & 1 ? p[1] : p[-1]));
+      }
+    }
+  });
 }
 
 bool Near(Vec a, Vec b, float by) { return fabsf(a.x - b.x) < by && fabsf(a.y - b.y) < by && fabsf(a.z - b.z) < by; }
@@ -161,6 +220,17 @@ bool Near(const float *a, const float *b, float by) {
 void Box::Add(Vec p) {
   lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
   hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
+}
+
+Area Area::Of(float x0, float y0, float x1, float y1, int w, int h) {
+  auto in = [](float v, int most) { return (int)std::clamp(v, 0.f, (float)most); };
+  Area a{in(floorf(x0), w), in(floorf(y0), h), in(ceilf(x1) + 1, w), in(ceilf(y1) + 1, h)};
+  return a.x0 < a.x1 && a.y0 < a.y1 ? a : Area();
+}
+
+void Area::Add(const Area &a) {
+  if (a.x0 >= a.x1 || a.y0 >= a.y1) return;
+  x0 = std::min(x0, a.x0), y0 = std::min(y0, a.y0), x1 = std::max(x1, a.x1), y1 = std::max(y1, a.y1);
 }
 
 void Limit(Turn &t) {
@@ -234,7 +304,35 @@ bool Cut(Vec &a, Vec &b) {
 // ---------------------------------------------------------------- the floor, and the base stations' light
 
 void Picture::Floor(const Scene &s, const Eye &e, float px, float corner) {
-  const int w = floor_.w, h = floor_.h;
+  // a big one is drawn at half the size: it's soft, and the devices on it aren't
+  if ((size_t)floor_.w * floor_.h > kBig) {
+    if (half_.w != (floor_.w + 1) / 2 || half_.h != (floor_.h + 1) / 2) half_.Resize((floor_.w + 1) / 2, (floor_.h + 1) / 2);
+    Eye to = e;
+    to.f *= 0.5f, to.cx *= 0.5f, to.cy *= 0.5f;
+    FloorInto(half_, s, to, px, 0.5f);
+    Double(half_, floor_);
+    for (int i = 0; i < 4 && s.have_area; i++) {  // but its sharpest line is as fine as in a small one
+      Vec a = e.See({s.area[i].x, 0, s.area[i].z}), b = e.See({s.area[(i + 1) % 4].x, 0, s.area[(i + 1) % 4].z});
+      if (Cut(a, b)) ThinLine(floor_, e.Put(a), e.Put(b), 1.6f * px, col::accent, 0.6f);
+    }
+  } else {
+    FloorInto(floor_, s, e, px, 1);
+  }
+  // round corners
+  const int w = floor_.w, h = floor_.h, c = (int)ceilf(corner);
+  for (int y = 0; y < std::min(c, h); y++)
+    for (int x = 0; x < std::min(c, w); x++) {
+      const float in = std::clamp(corner + 0.5f - hypotf(corner - x - 0.5f, corner - y - 0.5f), 0.f, 1.f);
+      const uint32_t a = (uint32_t)(in * 255 + 0.5f) << 24;
+      for (size_t at : {(size_t)y * w + x, (size_t)y * w + w - 1 - x, (size_t)(h - 1 - y) * w + x, (size_t)(h - 1 - y) * w + w - 1 - x})
+        floor_.px[at] = (floor_.px[at] & 0xFFFFFFu) | a;
+    }
+  floors++;
+}
+
+void Picture::FloorInto(swr::Image &img, const Scene &s, const Eye &e, float px, float share) {
+  const int w = img.w, h = img.h;
+  const float thin = px * share;  // a line, in this image's pixels
   const Vec mid = s.box.Mid(), size = s.box.hi - s.box.lo;
   const float reach = hypotf(size.x, size.z) * 0.62f + 1.2f;
   // the play area's sides, each pointing out
@@ -254,10 +352,8 @@ void Picture::Floor(const Scene &s, const Eye &e, float px, float corner) {
   const F4 bright[3] = {F4(Red(col::accent)), F4(Green(col::accent)), F4(Blue(col::accent))};
   const float top[3] = {25, 28, 32}, low[3] = {20, 22, 26}, lit[3] = {43, 47, 54}, rule[3] = {104, 112, 124};
   const F4 first(_mm_setr_ps(0, 1, 2, 3));
-  std::vector<int> rows(h);
-  std::iota(rows.begin(), rows.end(), 0);
-  std::for_each(std::execution::par, rows.begin(), rows.end(), [&](int y) {
-    uint32_t *row = &floor_.px[(size_t)y * w];
+  EachRow(h, [&](int y) {
+    uint32_t *row = &img.px[(size_t)y * w];
     const float down = (y + 0.5f) / h, back[3] = {top[0] + (low[0] - top[0]) * down, top[1] + (low[1] - top[1]) * down, top[2] + (low[2] - top[2]) * down};
     const F4 dither(_mm_loadu_ps(kDither[y & 3]));
     FloorRow f;
@@ -276,7 +372,7 @@ void Picture::Floor(const Scene &s, const Eye &e, float px, float corner) {
         // a line each metre. Where it's thinner than a pixel it gets weaker instead
         const float half = 0.004f * px;
         const F4 rx = Round(X), rz = Round(Z);
-        const F4 hx = Min(Max(F4(half), wx * F4(0.5f * px)), wx * F4(0.8f * px)), hz = Min(Max(F4(half), wz * F4(0.5f * px)), wz * F4(0.8f * px));
+        const F4 hx = Min(Max(F4(half), wx * F4(0.5f * thin)), wx * F4(0.8f * thin)), hz = Min(Max(F4(half), wz * F4(0.5f * thin)), wz * F4(0.8f * thin));
         F4 lx = Part((hx - Abs(X - rx)) / wx + F4(0.5f)) * Part(F4(half * 5) / hx), lz = Part((hz - Abs(Z - rz)) / wz + F4(0.5f)) * Part(F4(half * 5) / hz);
         lx = lx * Pick(F4(0.5f), Abs(rx), F4(0.55f), F4(0.27f)), lz = lz * Pick(F4(0.5f), Abs(rz), F4(0.55f), F4(0.27f));
         const F4 line = Max(lx, lz) * fade;
@@ -289,8 +385,8 @@ void Picture::Floor(const Scene &s, const Eye &e, float px, float corner) {
             d = Max(d, dk);
           }
           const F4 wd = Root(nx * wx * wx + (F4(1) - nx) * wz * wz);
-          const F4 hd = wd * F4(0.8f * px), off = Abs(d) * F4(1 / 0.075f);
-          const F4 edge = Part((hd - Abs(d)) / wd + F4(0.5f)) * F4(0.62f);
+          const F4 hd = wd * F4(0.8f * thin), off = Abs(d) * F4(1 / 0.075f);
+          const F4 edge = Part((hd - Abs(d)) / wd + F4(0.5f)) * F4(share < 1 ? 0.f : 0.62f);
           const F4 glow = F4(0.20f) / (F4(1) + off * off) + Pick(F4(0), d, F4(0.045f), F4(0));
           const F4 a = Max(edge, glow) * Part(fade * F4(5));
           r = r + (bright[0] - r) * a, g = g + (bright[1] - g) * a, b = b + (bright[2] - b) * a;
@@ -326,22 +422,14 @@ void Picture::Floor(const Scene &s, const Eye &e, float px, float corner) {
         p[j][i] = {q.x, q.y, 0.13f * fall * fall * facing * facing};
       }
     if (!ok) continue;
-    for (int j = 0; j < steps; j++)
-      for (int i = 0; i < around; i++) {
-        FadeTriangle(floor_, p[j][i], p[j + 1][i], p[j + 1][i + 1], col::accent);
-        if (j) FadeTriangle(floor_, p[j][i], p[j + 1][i + 1], p[j][i + 1], col::accent);
-      }
+    Rows(h, [&](int from, int to) {
+      for (int j = 0; j < steps; j++)
+        for (int i = 0; i < around; i++) {
+          FadeTriangle(img, p[j][i], p[j + 1][i], p[j + 1][i + 1], col::accent, from, to);
+          if (j) FadeTriangle(img, p[j][i], p[j + 1][i + 1], p[j][i + 1], col::accent, from, to);
+        }
+    });
   }
-  // round corners
-  const int c = (int)ceilf(corner);
-  for (int y = 0; y < std::min(c, h); y++)
-    for (int x = 0; x < std::min(c, w); x++) {
-      const float in = std::clamp(corner + 0.5f - hypotf(corner - x - 0.5f, corner - y - 0.5f), 0.f, 1.f);
-      const uint32_t a = (uint32_t)(in * 255 + 0.5f) << 24;
-      for (size_t at : {(size_t)y * w + x, (size_t)y * w + w - 1 - x, (size_t)(h - 1 - y) * w + x, (size_t)(h - 1 - y) * w + w - 1 - x})
-        floor_.px[at] = (floor_.px[at] & 0xFFFFFFu) | a;
-    }
-  floors++;
 }
 
 // ---------------------------------------------------------------- a device
@@ -376,7 +464,9 @@ void Picture::Render(const Thing &t, const Eye &e, float scale, Sprite &out) {
   drawn++;
   if (x1 < x0 || out.w <= 0 || out.h <= 0) { out.w = out.h = 0; return; }
   const float across = std::max(x1 - x0, y1 - y0);
-  const int ss = across < 130 ? 4 : across < 330 ? 3 : 2, W = out.w * ss, H = out.h * ss;
+  int ss = across < 70 ? 4 : across < 240 ? 3 : 2;
+  if ((size_t)out.w * out.h * ss * ss > 4000000) ss = 1;
+  const int W = out.w * ss, H = out.h * ss;
   depth_.assign((size_t)W * H, 0);
   color_.assign((size_t)W * H, 0);
   // the skin whose pixels are about as big as the samples
@@ -452,18 +542,34 @@ void Picture::Render(const Thing &t, const Eye &e, float scale, Sprite &out) {
         out.px[(size_t)y * out.w + x] = (uint32_t)(k * 255 / all) << 24 | (uint32_t)(b / all) << 16 | (uint32_t)(g / all) << 8 | (uint32_t)(r / all);
       }
   };
-  // a device that fills the picture is worth more than one processor
-  const int parts = (size_t)W * H > 300000 ? 12 : 1;
-  int part[12];
-  std::iota(part, part + parts, 0);
-  std::for_each(std::execution::par, part, part + parts, [&](int i) {
-    const int from = out.h * i / parts, to = out.h * (i + 1) / parts;
-    triangles(from * ss, to * ss);
-    pixels(from, to);
-  });
+  auto draw = [&](int from, int to) { triangles(from * ss, to * ss), pixels(from, to); };
+  (size_t)W * H > 300000 ? Rows(out.h, draw) : draw(0, out.h);
 }
 
 // ---------------------------------------------------------------- the picture
+
+// How large each device is drawn, in pixels. The real size close up. From far away at least t.least, a bit more for what's
+// nearer than the middle, but no more than fits next to the others
+std::vector<float> Picture::Sizes(const Scene &s, const Eye &e) {
+  const size_t n = s.things.size();
+  std::vector<float> real(n), want(n), size(n);
+  std::vector<Vec> at(n);
+  for (size_t i = 0; i < n; i++) {
+    const Thing &t = s.things[i];
+    at[i] = e.See(t.at);
+    if (!t.mesh || at[i].z < kNear) continue;
+    real[i] = t.mesh->size * e.f / at[i].z;
+    want[i] = std::max(real[i], t.least * std::clamp(sqrtf(Len(e.at - s.box.Mid()) / at[i].z), 0.8f, 1.35f));
+    at[i] = e.Put(at[i]);
+  }
+  for (size_t i = 0; i < n; i++) {
+    size[i] = want[i];
+    for (size_t k = 0; k < n; k++)
+      if (k != i && want[k] > 0 && want[i] > 0) size[i] = std::min(size[i], 2.2f * hypotf(at[i].x - at[k].x, at[i].y - at[k].y) * want[i] / (want[i] + want[k]));
+    size[i] = std::max({size[i], real[i], want[i] * 0.5f});
+  }
+  return size;
+}
 
 const swr::Image &Picture::Draw(Scene &s, const Eye &e, int w, int h, float px, float corner) {
   bool turned = floor_.w != w || floor_.h != h || px != px_ || memcmp(&e, &eye_, sizeof e) || s.have_area != was_.have_area ||
@@ -480,9 +586,9 @@ const swr::Image &Picture::Draw(Scene &s, const Eye &e, int w, int h, float px, 
   }
   bool changed = turned;
   sprites_.resize(s.things.size());
-  std::vector<size_t> order(s.things.size());
-  std::iota(order.begin(), order.end(), size_t(0));
+  const std::vector<float> size = Sizes(s, e);
   std::vector<float> scale(s.things.size(), 1);
+  std::vector<size_t> order;  // what's drawn
   for (size_t i = 0; i < s.things.size(); i++) {
     Thing &t = s.things[i];
     Sprite &p = sprites_[i];
@@ -493,10 +599,9 @@ const swr::Image &Picture::Draw(Scene &s, const Eye &e, int w, int h, float px, 
       p = Sprite();
       continue;
     }
-    // real size close up, and at least t.least on the picture, a bit more for what's nearer than the middle
-    const float near_by = std::clamp(sqrtf(Len(e.at - s.box.Mid()) / t.away), 0.8f, 1.35f);
-    scale[i] = std::max(1.f, t.least * near_by / (t.mesh->size * e.f / t.away));
-    const bool same = !turned && p.mesh == t.mesh && p.on == t.on && fabsf(p.scale / scale[i] - 1) < 0.004f &&
+    order.push_back(i);
+    scale[i] = size[i] / (t.mesh->size * e.f / t.away);
+    const bool same = !turned && p.mesh == t.mesh && p.on == t.on && fabsf(p.scale / scale[i] - 1) < 0.01f &&
                       Near(p.at, t.at, 0.12f * t.away / e.f) && Near(p.R, t.R, 0.006f);
     if (!same) {
       p.mesh = t.mesh, p.on = t.on, p.at = t.at, p.scale = scale[i];
@@ -507,21 +612,23 @@ const swr::Image &Picture::Draw(Scene &s, const Eye &e, int w, int h, float px, 
     t.x0 = (float)p.x, t.y0 = (float)p.y, t.x1 = (float)(p.x + p.w), t.y1 = (float)(p.y + p.h);
   }
   if (!changed) return img_;
-  img_.px = floor_.px;
+  // the floor again where devices were
+  if (turned) drawn_.assign(1, Area{0, 0, w, h});
+  for (const Area &a : drawn_)
+    for (int y = a.y0; y < a.y1; y++) memcpy(&img_.px[(size_t)y * w + a.x0], &floor_.px[(size_t)y * w + a.x0], (size_t)(a.x1 - a.x0) * 4);
+  drawn_.assign(s.things.size(), Area());
   std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return s.things[a].away > s.things[b].away; });
   // on the floor under each: a soft shadow, and a ring that says whether it tracks
   for (size_t i : order) {
     const Thing &t = s.things[i];
-    if (!sprites_[i].mesh) continue;
-    const float size = t.mesh->size * scale[i], high = std::max(0.f, t.at.y), r = size * 0.62f + 0.10f * std::min(high, 1.5f), dark = 0.5f / (1 + 1.1f * high);
-    OnFloor(img_, e, t.at, r, [&](uint32_t &q, float d, float, float dither) {
+    const float high = std::max(0.f, t.at.y), r = t.mesh->size * scale[i] * 0.62f + 0.10f * std::min(high, 1.5f), dark = 0.5f / (1 + 1.1f * high);
+    OnFloor(img_, e, t.at, r, drawn_[i], [&](uint32_t &q, float d, float, float dither) {
       const float k = 1 - d * d / (r * r);
       Mix(q, IM_COL32(6, 7, 9, 255), dark * k * k, dither);
     });
   }
   for (size_t i : order) {
     const Thing &t = s.things[i];
-    if (!sprites_[i].mesh) continue;
     const ImU32 tone = t.on ? col::good : col::faint;
     float r = std::max(0.045f, 8.5f * px * e.See({t.at.x, 0, t.at.z}).z / e.f);
     float next = r * 3;  // where devices stand close together their rings are smaller
@@ -529,7 +636,7 @@ const swr::Image &Picture::Draw(Scene &s, const Eye &e, int w, int h, float px, 
       if (k != i) next = std::min(next, hypotf(s.things[k].at.x - t.at.x, s.things[k].at.z - t.at.z));
     r = std::clamp(next * 0.42f, r * 0.4f, r);
     const float soft = r * 0.7f;
-    OnFloor(img_, e, t.at, r + soft, [&](uint32_t &q, float d, float w, float dither) {
+    OnFloor(img_, e, t.at, r + soft, drawn_[i], [&](uint32_t &q, float d, float w, float dither) {
       const float half = w * 0.65f * px, line = std::clamp((half - fabsf(d - r)) / std::max(w, 1e-6f) + 0.5f, 0.f, 1.f) * 0.62f;
       const float off = (d - r) / soft, glow = off > 1 || off < -1 ? 0 : (1 - off * off) * (1 - off * off) * 0.16f;
       Mix(q, tone, std::max(line, glow), dither);
@@ -538,9 +645,13 @@ const swr::Image &Picture::Draw(Scene &s, const Eye &e, int w, int h, float px, 
   for (size_t i : order) {
     const Thing &t = s.things[i];
     const Sprite &p = sprites_[i];
-    if (!p.mesh) continue;
     Vec a = e.See(t.at), b = e.See({t.at.x, 0, t.at.z});
-    if (Cut(a, b)) ThinLine(img_, e.Put(a), e.Put(b), px, col::dim, t.on ? 0.34f : 0.2f);
+    if (Cut(a, b)) {
+      a = e.Put(a), b = e.Put(b);
+      ThinLine(img_, a, b, px, col::dim, t.on ? 0.34f : 0.2f);
+      drawn_[i].Add(Area::Of(std::min(a.x, b.x) - px, std::min(a.y, b.y) - px, std::max(a.x, b.x) + px, std::max(a.y, b.y) + px, w, h));
+    }
+    drawn_[i].Add({p.x, p.y, p.x + p.w, p.y + p.h});
     for (int y = 0; y < p.h; y++) {
       const uint32_t *q = &p.px[(size_t)y * p.w];
       uint32_t *d = &img_.px[(size_t)(p.y + y) * w + p.x];
