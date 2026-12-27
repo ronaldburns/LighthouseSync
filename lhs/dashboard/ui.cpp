@@ -635,12 +635,22 @@ const char *KindName(int k) {
   }
 }
 
+// whether SteamVR says a place for it that makes sense. One it lost can be anywhere, even at infinity
+bool Placed(const Device &d) {
+  for (float p : d.p)
+    if (!(fabsf(p) < 100)) return false;
+  for (float r : d.R)
+    if (!(fabsf(r) < 2)) return false;
+  return true;
+}
+
 // the part of the room the pictures show
 room::Box Shown(const Model &m) {
   room::Box b{{-1.5f, 0, -1.5f}, {1.5f, 2.2f, 1.5f}};
   if (m.have_play_area)
     for (auto &c : m.play_area) b.Add({c[0], c[1], c[2]});
-  for (const Device &d : m.devices) b.Add({d.p[0], d.p[1], d.p[2]});
+  for (const Device &d : m.devices)
+    if (Placed(d)) b.Add({d.p[0], d.p[1], d.p[2]});
   return b;
 }
 
@@ -716,7 +726,14 @@ void Room3D(const Model &m, View &v, ImVec2 o, ImVec2 e) {
   now.lo = {floorf(now.lo.x * 4) / 4, floorf(now.lo.y * 4) / 4, floorf(now.lo.z * 4) / 4};
   now.hi = {ceilf(now.hi.x * 4) / 4, ceilf(now.hi.y * 4) / 4, ceilf(now.hi.z * 4) / 4};
   const float dt = io.DeltaTime, soon = 1 - expf(-6 * dt);
-  const bool again = hov && ImGui::IsMouseDoubleClicked(0);
+  // a double click is two presses let go where they began, so two quick drags aren't one
+  bool again = false;
+  if (ImGui::IsItemDeactivated()) {
+    const float most = S(v.vr ? 14.f : 4.f);
+    const bool still = io.MouseDragMaxDistanceSqr[0] < most * most;
+    again = still && v.tapped && io.MouseClickedLastCount[0] >= 2;
+    v.tapped = still && !again;
+  }
   if (again) TurnTo(v, room::Turn().yaw, room::Turn().up);
   const room::Vec less = (now.lo - v.shown_to.lo) + (v.shown_to.hi - now.hi);
   v.too_big = std::max({less.x, less.y, less.z}) > 1 ? v.too_big + dt : 0;
@@ -727,7 +744,7 @@ void Room3D(const Model &m, View &v, ImVec2 o, ImVec2 e) {
   v.shown.hi = v.shown.hi + (v.shown_to.hi - v.shown.hi) * soon;
   if (room::Len(v.shown.lo - v.shown_to.lo) + room::Len(v.shown.hi - v.shown_to.hi) < 0.004f) v.shown = v.shown_to;
 
-  if (held && io.MouseClickedLastCount[0] < 2 && (io.MouseDelta.x != 0 || io.MouseDelta.y != 0)) {
+  if (held && (io.MouseDelta.x != 0 || io.MouseDelta.y != 0)) {
     const float deg = 0.4f / S(1);
     v.turn.yaw -= io.MouseDelta.x * deg;
     v.turn.up += io.MouseDelta.y * deg;
@@ -747,7 +764,7 @@ void Room3D(const Model &m, View &v, ImVec2 o, ImVec2 e) {
     float best = S(46);
     for (const Device &d : m.devices) {
       const room::Vec p{d.p[0], d.p[1], d.p[2]}, s = eye.See(p);
-      if (s.z < room::kNear) continue;
+      if (!Placed(d) || s.z < room::kNear) continue;
       const float far_off = hypotf(eye.Put(s).x - at.x, eye.Put(s).y - at.y);
       if (far_off < best) best = far_off, q = p;
     }
@@ -764,6 +781,7 @@ void Room3D(const Model &m, View &v, ImVec2 o, ImVec2 e) {
   for (int i = 0; i < 4 && m.have_play_area; i++) s.area[i] = {m.play_area[i][0], m.play_area[i][1], m.play_area[i][2]};
   for (const Device &d : m.devices) {
     room::Thing t;
+    if (!Placed(d)) { s.things.push_back(t); continue; }
     t.mesh = ShapeOf(m, d);
     t.at = {d.p[0], d.p[1], d.p[2]};
     for (int i = 0; i < 9; i++) t.R[i] = d.R[i];
@@ -846,7 +864,7 @@ void RoomPicture(const Model &m, bool top, ImVec2 o, ImVec2 e, ImVec2 mid, float
   }
   // base stations' fields of view first, under everything
   for (const Device &d : m.devices) {
-    if (d.kind != kDevStation || !top) continue;
+    if (d.kind != kDevStation || !top || !Placed(d)) continue;
     float fx = -d.R[2], fz = -d.R[8];  // the station's -Z: where it looks
     float len = sqrtf(fx * fx + fz * fz);
     if (len < 0.2f) continue;
@@ -879,6 +897,7 @@ void RoomPicture(const Model &m, bool top, ImVec2 o, ImVec2 e, ImVec2 mid, float
     return n > 0.5f ? ImVec2(dir.x / n, dir.y / n) : ImVec2(0, 0);
   };
   for (const Device &d : m.devices) {
+    if (!Placed(d)) continue;
     if (d.kind == kDevStation) {
       ImVec2 c = Scr(P(d.p)), dir = facing(d, c);
       ImU32 tone = d.tracking ? col::text : col::faint;
@@ -899,7 +918,7 @@ void RoomPicture(const Model &m, bool top, ImVec2 o, ImVec2 e, ImVec2 mid, float
     }
   }
   for (const Device &d : m.devices) {  // the headset on top
-    if (d.kind != kDevHmd) continue;
+    if (d.kind != kDevHmd || !Placed(d)) continue;
     ImVec2 c = Scr(P(d.p)), dir = facing(d, c);
     ImU32 tone = d.tracking ? col::accent : col::faint;
     float rr = S(9);
@@ -988,7 +1007,7 @@ void PageTracking(Model &m, View &v, Actions &) {
       std::string name = d.kind == kDevHmd ? (d.model.empty() ? "Headset" : d.model) : d.serial;
       Text(name.c_str(), d.tracking ? col::text : col::dim, g_fonts.medium, kBody);
       std::string sub = std::string(KindName(d.kind)) + ", " +
-                        (d.tracking ? F("%.2f, %.2f, %.2f m", d.p[0], d.p[1], d.p[2]) : std::string("not tracking"));
+                        (d.tracking && Placed(d) ? F("%.2f, %.2f, %.2f m", d.p[0], d.p[1], d.p[2]) : std::string("not tracking"));
       Text(sub.c_str(), d.tracking ? col::dim : col::faint, g_fonts.body, kSmall);
     }
   CardEnd();

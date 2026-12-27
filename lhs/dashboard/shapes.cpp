@@ -14,7 +14,7 @@ constexpr uint32_t Rgb(int r, int g, int b) { return 0xFF000000u | b << 16 | g <
 
 swr::Image Shrink(const uint8_t *rgba, int w, int h, int most) {
   swr::Image out;
-  const int step = std::max(1, (std::max(w, h) + most - 1) / most);
+  const int step = std::max(1, (std::max(w, h) + most - 1) / most);  // may be more than a thin texture is wide
   out.Resize(std::max(1, w / step), std::max(1, h / step));
   const int n = std::min(step, 3);  // of the pixels that become one, 3 x 3 are enough
   for (int y = 0; y < out.h; y++)
@@ -22,7 +22,8 @@ swr::Image Shrink(const uint8_t *rgba, int w, int h, int most) {
       int sum[3] = {};
       for (int j = 0; j < n; j++)
         for (int i = 0; i < n; i++) {
-          const uint8_t *p = rgba + ((size_t)(y * step + (j * 2 + 1) * step / (n * 2)) * w + x * step + (i * 2 + 1) * step / (n * 2)) * 4;
+          const int sx = std::min(x * step + (i * 2 + 1) * step / (n * 2), w - 1), sy = std::min(y * step + (j * 2 + 1) * step / (n * 2), h - 1);
+          const uint8_t *p = rgba + ((size_t)sy * w + sx) * 4;
           for (int k = 0; k < 3; k++) sum[k] += p[k];
         }
       out.px[(size_t)y * out.w + x] = Rgb(sum[0] / (n * n), sum[1] / (n * n), sum[2] / (n * n));

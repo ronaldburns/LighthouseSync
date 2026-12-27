@@ -2,20 +2,27 @@
 
 #include <string.h>
 
+#include <algorithm>
+
 namespace lhs {
 
 namespace {
-const double kPatience = 30;  // seconds for one model
+const double kPatience = 30, kAgain = 300;  // seconds for one model, and until one that's missing is tried again
 }
 
 void SteamVrModels::Load(vr::IVRRenderModels *rm, const std::vector<std::string> &names, double now, Shapes &shapes) {
   if (!rm) return;
   if (name_.empty()) {
-    for (const std::string &n : names)
-      if (name_.empty() && !shapes.count(n)) name_ = n;
+    for (const std::string &n : names) {
+      auto got = shapes.find(n);
+      auto missed = missed_.find(n);
+      if (got != shapes.end() && (got->second || (missed != missed_.end() && now - missed->second < kAgain))) continue;
+      name_ = n;
+      break;
+    }
     if (name_.empty()) return;
     const std::string &name = name_;
-    since_ = now;
+    last_ = now, spent_ = 0;
     parts_.clear(), textures_.clear(), next_ = 0;
     made_ = room::MeshMaker();
     char b[1024];
@@ -36,13 +43,17 @@ void SteamVrModels::Load(vr::IVRRenderModels *rm, const std::vector<std::string>
     if (parts_.empty()) parts_.push_back({name, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}});
     return;
   }
+  spent_ += std::min(now - last_, 0.25);  // not the time the page was away
+  last_ = now;
+  auto finish = [&](room::MeshPtr m) {
+    if (!m) missed_[name_] = now;
+    shapes[name_] = m;
+    Drop(rm);
+  };
   if (done_.valid()) {
-    if (done_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
-    shapes[name_] = done_.get();
-    Stop(rm);
-  } else if (now - since_ > kPatience) {
-    shapes[name_] = nullptr;
-    Stop(rm);
+    if (done_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) finish(done_.get());
+  } else if (spent_ > kPatience) {
+    finish(nullptr);
   } else if (!Step(rm)) {
     done_ = std::async(std::launch::async, [made = std::move(made_)]() mutable { return made.Done(); });
   }
@@ -85,6 +96,11 @@ bool SteamVrModels::Step(vr::IVRRenderModels *rm) {
 }
 
 void SteamVrModels::Stop(vr::IVRRenderModels *rm) {
+  Drop(rm);
+  missed_.clear();
+}
+
+void SteamVrModels::Drop(vr::IVRRenderModels *rm) {
   if (model_ && rm) rm->FreeRenderModel(model_);
   model_ = nullptr;
   done_ = {};

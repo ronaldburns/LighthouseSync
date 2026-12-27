@@ -32,6 +32,7 @@ struct Eye {
   Vec Show(Vec p) const { return Put(See(p)); }
 };
 constexpr float kNear = 0.05f;  // metres. Nothing nearer is drawn
+constexpr size_t kBig = 1500000;  // pixels. The floor of a bigger picture is drawn at half the size
 
 // how far the eye is at zoom 1, and where the middle of the room is on the picture
 struct Fit {
@@ -64,11 +65,18 @@ struct Scene {
   std::vector<Thing> things;
 };
 
+struct Area {  // pixels, up to x1 and y1
+  int x0 = 1 << 30, y0 = 1 << 30, x1 = 0, y1 = 0;
+  static Area Of(float x0, float y0, float x1, float y1, int w, int h);  // all pixels it touches, inside w x h
+  void Add(const Area &a);
+};
+
 // The picture. It only draws what changed: the floor when the view or the room did, a device when it moved
 class Picture {
  public:
   // px: pixels of a line that's one wide at 100%
   const swr::Image &Draw(Scene &s, const Eye &e, int w, int h, float px, float corner);
+  static std::vector<float> Sizes(const Scene &s, const Eye &e);
   int drawn = 0, floors = 0;  // how many devices and floors were drawn, for the tests
 
  private:
@@ -81,9 +89,11 @@ class Picture {
     std::vector<uint32_t> px;  // premultiplied
   };
   void Floor(const Scene &s, const Eye &e, float px, float corner);
+  void FloorInto(swr::Image &img, const Scene &s, const Eye &e, float px, float share);
   void Render(const Thing &t, const Eye &e, float scale, Sprite &out);
-  swr::Image img_, floor_;
+  swr::Image img_, floor_, half_;
   std::vector<Sprite> sprites_;
+  std::vector<Area> drawn_;  // where something is on the floor
   std::vector<Vec> pos_;
   std::vector<float> lit_, rim_, depth_;
   std::vector<uint32_t> color_;
