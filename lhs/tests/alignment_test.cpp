@@ -373,6 +373,26 @@ void MovedThenRestarted(const Setup &setup, bool held, unsigned seed) {
   Check(room.Off() >= 0, "aligned in the end");
 }
 
+// ...also if nobody puts the headset on for some minutes, and it only sees lamps. They pull at any alignment meanwhile: in a
+// room that isn't tilted, one of these walks starts 6 cm off as well
+void MovedThenUnused(unsigned seed) {
+  const Setup &setup = kPutUpAgain[1];
+  Simulation room(setup, seed);
+  if (!room.ready()) return;
+  room.HoldRoom();
+  room.Run(200, [](double, const Transform &) {});
+  Check(room.Off() >= 0 && room.Off() < 0.05, "aligned (%.1f cm off)", room.Off() * 100);
+  room.Restart();
+  room.TellLevel(setup.told);
+  room.SeeOnly(0);
+  room.Run(150, [](double, const Transform &) {});
+  room.SeeOnly(4);
+  double worst = 0, over = 0;
+  room.Run(100, [&](double, const Transform &) { worst = std::max(worst, room.Off()), over += .05 * (room.Off() > 0.05); });
+  Check(worst < 0.1 && over < 10, "%.1f cm off at most once it's worn, over 5 cm for %.1f s", worst * 100, over);
+  Check(room.Off() >= 0 && room.Off() < 0.05, "%.1f cm off in the end", room.Off() * 100);
+}
+
 // The level the cameras found is saved, and then it's wrong: the base stations were moved again
 void SavedLevelWrong(double saved, unsigned seed) {
   Simulation room(kPutUpAgain[2], seed);
@@ -758,6 +778,7 @@ std::vector<test::Case> test::AlignmentTests() {
     cases.push_back({"stations/one-wrong-of-three-" + n, [seed] { WrongStation(kCorner, seed % 2 + 1, true, seed); }});
     cases.push_back({"stations/restart-" + n, [seed] { MovedThenRestarted(kPutUpAgain[0], false, seed); }});
     cases.push_back({"stations/restart-held-" + n, [seed] { MovedThenRestarted(kPutUpAgain[0], true, seed); }});
+    cases.push_back({"stations/restart-unused-" + n, [seed] { MovedThenUnused(seed); }});
     cases.push_back({"stations/restart-no-level-" + n, [seed] { MovedThenRestarted(kPutUpAgain[3], false, seed); }});
   }
   for (int seed : kTiedSeeds) cases.push_back({"alignment/tied-" + std::to_string(seed), [seed] { NeverWrong(kTied, seed); }});

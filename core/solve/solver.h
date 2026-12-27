@@ -139,7 +139,8 @@ class Solver {
   bool LevelFrom(const std::vector<double> &gates, V3 pivot, LevelR &out);  // with these gates (deg), one after the other
   // No alignment fits, because the stations are tilted against the headset: looks for one together with the tilt, three or
   // more stations. Each call also starts from another tilt, so it can be off by up to 13 deg. support: as in Acquire.
-  bool FindLevel(double now, V3 pivot, LevelR &out, int &support);
+  // also: another tilt to start from.
+  bool FindLevel(double now, V3 pivot, LevelR &out, int &support, const M3 *also = nullptr);
   int ThinnedScore(const X4 &x, double now);  // the support of x, as in Acquire
   int StationsFit(double now);  // how many stations have sightings that fit the alignment
   bool LevelAxis(V3 pivot, V3 axis, AxisR &out);  // two stations: the tilt about the axis across them

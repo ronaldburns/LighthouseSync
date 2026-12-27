@@ -104,7 +104,7 @@ int Solver::StationsFit(double now) {
   return (int)std::count_if(cells.begin(), cells.end(), [](int c) { return c >= LEVEL_CELLS; });
 }
 
-bool Solver::FindLevel(double now, V3 pivot, LevelR &out, int &support) {
+bool Solver::FindLevel(double now, V3 pivot, LevelR &out, int &support, const M3 *also) {
   std::vector<std::string> keys;
   std::vector<V3> S0, Z0;
   Stations(keys, S0, Z0);
@@ -125,6 +125,8 @@ bool Solver::FindLevel(double now, V3 pivot, LevelR &out, int &support) {
     const int k = n / 2 % 14;
     const double by = (k < 6 ? 5 : 10) / kDeg, way = k < 6 ? k * kPi / 3 : (k - 6) * kPi / 4;
     L0 = Tilt(by * std::cos(way), by * std::sin(way));
+  } else if (also && n % 4 == 2) {
+    L0 = *also;
   }
   std::vector<V3> S(K), Z(K);
   auto level = [&](const M3 &L) {

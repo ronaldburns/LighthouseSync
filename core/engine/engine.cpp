@@ -625,19 +625,10 @@ void EngineCore::Relevelled(const std::map<std::string, std::pair<V3, M3>> &raw)
 // headset's cameras know better.
 void EngineCore::FindStep(const std::map<std::string, std::pair<V3, M3>> &raw, double now) {
   if (!sfile_.loaded || frame_.ok() != 1 || raw.size() < 3 || paused_) return;
-  // One station reported in the wrong place looks like a tilted room too. So while the trackers say it's level, it is.
-  if (gravity_on_ && RotDeg(gravity_) < kOverruleFrom) return;
   if (locked_) unlocked_ = -1;
   else if (unlocked_ < 0) unlocked_ = now;
-  if (gravity_on_ && sfile_.by_cameras && !locked_ && now - unlocked_ > kLevelStale) {  // the stations were moved again since
-    emit_("level.dropped", {FNum("level_deg", RotDeg(sfile_.level), 2), FNum("gravity_deg", RotDeg(gravity_), 2)});
-    Overrule(false);
-    SaveRoom();
-    Relevelled(raw);
-    unlocked_ = now;
-    found_ = false;
-    return;
-  }
+  // One station reported in the wrong place looks like a tilted room too. So while the trackers say it's level, it is.
+  if (gravity_on_ && RotDeg(gravity_) < kOverruleFrom) return;
   found_ = found_ && now - last_find_ < kFoundFor;
   const double every = found_ ? kFindEvery : locked_ || now - unlocked_ > kFindOften ? kFindSeldom : kFindEvery;
   if (now - last_find_ < every || now - (locked_ ? lock_time_ : unlocked_) < kFindAfter) return;
@@ -646,7 +637,9 @@ void EngineCore::FindStep(const std::map<std::string, std::pair<V3, M3>> &raw, d
   Solver::LevelR at;
   int support;
   const int least = locked_ ? kBeat * solver_.ThinnedScore(solver_.x(), now) + kBeatMargin : 0;
-  const bool got = solver_.FindLevel(now, sfile_.anchor_p, at, support) && support > least && RotDeg(at.tilt) >= kFindLeast;
+  const M3 trackers = gravity_ * T(sfile_.level);  // from the level the cameras found once, which may be from before another move
+  const bool got = solver_.FindLevel(now, sfile_.anchor_p, at, support, gravity_on_ && sfile_.by_cameras ? &trackers : nullptr) &&
+                   support > least && RotDeg(at.tilt) >= kFindLeast;
   if (!got) {
     found_ = false;
     return;
