@@ -14,6 +14,7 @@
 #include "core/util/fnv.h"
 #include "core/util/json.h"
 #include "core/rig/rig.h"
+#include "core/solve/body.h"
 #include "core/util/strings.h"
 
 namespace lhsync {
@@ -959,17 +960,24 @@ void EngineCore::DropBefore(double t) {
 void EngineCore::CarrySpace(double t, double yaw, V3 move, double dist_m) {
   solver_.Carry(t, yaw, move);
   if (dist_m >= kShiftKept || std::fabs(yaw) * kDeg >= kShiftKeptDeg) DropBefore(t);
-  if (!have_applied_) return;
-  V3 tt = Ry(yaw) * V3{applied_[1], applied_[2], applied_[3]} + move;
-  applied_ = X4{applied_[0] + yaw, tt.x, tt.y, tt.z};
+  MoveApplied(yaw, move);
+}
+
+void EngineCore::MoveApplied(double yaw, V3 move) {
+  if (have_applied_) applied_ = Moved(applied_, yaw, move);
 }
 
 // A jump of the headset's tracking: its space moved, or it had lost its place and found it again, as after covered cameras or
 // a walk to another room. Then the alignment was right all along.
 bool EngineCore::CarryOrDoubt(double t, double yaw, V3 move, double dist_m) {
   const bool small = dist_m < kShiftKept && std::fabs(yaw) * kDeg < kShiftKeptDeg;
-  if (small || solver_.Proven(t) || solver_.Returns(yaw, move)) {
+  if (solver_.Proven(t) || solver_.Returns(yaw, move)) {
     CarrySpace(t, yaw, move, dist_m);
+    return true;
+  }
+  if (small) {
+    solver_.Nudge(t, yaw, move);
+    MoveApplied(yaw, move);
     return true;
   }
   solver_.Doubt(t, yaw, move);
@@ -977,28 +985,27 @@ bool EngineCore::CarryOrDoubt(double t, double yaw, V3 move, double dist_m) {
 }
 
 void EngineCore::ShiftSpace(const PoseShift &s) {
-  const bool alone = s.t - shift_t_ > kShiftAlone;
+  const bool small = s.dist_m < kPullMost && std::fabs(s.yaw) * kDeg < kPullMostDeg;
+  const bool alone = !small || s.t - pull_t_ > kShiftAlone;
   shift_t_ = s.t;
+  pull_t_ = small ? s.t : -1e18;
   if (alone) {
+    const bool carried = CarryOrDoubt(s.t, s.yaw, s.move, s.dist_m);
     pulls_ = 1;
     pulled_ = s;
-    pull_carried_ = CarryOrDoubt(s.t, s.yaw, s.move, s.dist_m);
-    emit_("head.space_moved", {FNum("jump_cm", s.dist_m * 100, 1), FNum("yaw_deg", s.yaw * kDeg, 2), FBool("carried", pull_carried_)});
+    pull_carried_ = small && carried;
+    emit_("head.space_moved", {FNum("jump_cm", s.dist_m * 100, 1), FNum("yaw_deg", s.yaw * kDeg, 2), FBool("carried", carried)});
     return;
   }
   if (pull_carried_) {
-    const V3 back = Ry(-pulled_.yaw) * pulled_.move * -1;
     solver_.Uncarry(pulled_.t, pulled_.yaw, pulled_.move);
-    if (have_applied_) {
-      V3 t = Ry(-pulled_.yaw) * V3{applied_[1], applied_[2], applied_[3]} + back;
-      applied_ = X4{applied_[0] - pulled_.yaw, t.x, t.y, t.z};
-    }
+    MoveApplied(-pulled_.yaw, Ry(-pulled_.yaw) * pulled_.move * -1);
     pull_carried_ = false;
   }
   pulled_.move = Ry(s.yaw) * pulled_.move + s.move;
   pulled_.yaw += s.yaw;
-  solver_.Doubt(s.t, pulled_.yaw, pulled_.move);
-  if (++pulls_ == 2) emit_("head.space_pulled", {FNum("jump_cm", s.dist_m * 100, 1)});
+  solver_.Doubt(s.t, pulled_.yaw, pulled_.move, ++pulls_ > 2);
+  if (pulls_ == 2) emit_("head.space_pulled", {FNum("jump_cm", s.dist_m * 100, 1)});
 }
 
 // A jump between two poses under kBrkJumpGap apart: the head stayed, the headset space moved by J = pose_b *
@@ -1399,7 +1406,7 @@ Transform EngineCore::TickStep(double now) {
     picks_seen_ = solver_.picks();
     DropBefore(solver_.jumped());
   }
-  if (!have_applied_ || picked) { applied_ = x; have_applied_ = true; }
+  if (!have_applied_ || (picked && !paused_)) { applied_ = x; have_applied_ = true; }
   else if (!paused_) {
     V3 h{0, 1.5, 0};
     double th, w = 0, v = 0;

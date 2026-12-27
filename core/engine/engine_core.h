@@ -266,9 +266,11 @@ class EngineCore {
   bool CarryJump(const PoseBreak &pb);
   void CarrySpace(double t, double yaw, V3 move, double dist_m);  // dist_m: how far the head's place moved
   bool CarryOrDoubt(double t, double yaw, V3 move, double dist_m);  // true: carried
+  void MoveApplied(double yaw, V3 move);
   void ShiftSpace(const PoseShift &s);
   double shift_t_ = -1e18;  // s, the last PoseShift
-  PoseShift pulled_;        // the shifts since the first of a row of them, together
+  double pull_t_ = -1e18;   // s, the last small one
+  PoseShift pulled_;        // the small ones since the first of a row of them, together
   int pulls_ = 0;           // how many; the first one was carried if pull_carried_
   bool pull_carried_ = false;
   int picks_seen_ = 0;

@@ -118,6 +118,8 @@ constexpr double kBrkJumpGap = 0.2;  // s
 // Several small steps of the headset space, each this soon after the last: its tracking is pulled back and forth, as when
 // the headset is taken off, and its space stays.
 constexpr double kShiftAlone = 0.5;  // s
+constexpr double kPullMost = 0.05;   // m. A larger step is a jump of its own.
+constexpr double kPullMostDeg = 2;   // deg
 constexpr double kJumpVelSpan = 0.02;  // s. The pose before a jump moves on by its motion over this span before it.
 
 // Status.

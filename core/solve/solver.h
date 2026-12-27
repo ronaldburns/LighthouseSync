@@ -87,12 +87,14 @@ class Solver {
   // The headset space moved by J = (Ry(yaw), T) at t: the rays and camera frames before t, the alignments held and the
   // held heights move with it.
   void Carry(double t, double yaw, V3 T);
+  // The same for a jump too small to matter, whether the space moved or not.
+  void Nudge(double t, double yaw, V3 T);
   // A jump by J at t that may only be the headset finding its place again: nothing moves. The alignment moved by J is kept
-  // beside it, and the sightings after t decide (Step).
-  void Doubt(double t, double yaw, V3 T);
+  // beside it, and the sightings after t decide (Step). again: J takes the place of the last one's.
+  void Doubt(double t, double yaw, V3 T, bool again = false);
   void Uncarry(double t, double yaw, V3 T);  // takes back the last Carry
-  // Whether the sightings of the last kProofSpan s before t, since the last jump, lie at the stations: the headset knew its
-  // place, so a jump at t moved its space.
+  // Whether the sightings of the last kProofSpan s before t lie at the stations: the headset knew its place, so a jump at t
+  // moved its space.
   bool Proven(double t);
   bool Returns(double yaw, V3 T) const;  // whether J leads back to an alignment from before the last jumps
   int picks() const { return picks_; }  // times Step took another alignment kept from a jump
@@ -201,8 +203,9 @@ class Solver {
   // Other alignments that may be the right one since the last jump, with their held heights, until the fit has inliers after
   // it.
   struct Other { X4 x{}; std::map<int, double> h; };
-  std::vector<Other> other_;
-  double other_t_ = -1e18;
+  std::vector<Other> other_, undoubted_;  // undoubted_: as they were before the last Doubt
+  double other_t_ = -1e18;  // the last jump
+  double doubt_t_ = -1e18;  // the last one that wasn't carried: sightings before it say nothing about the space since
   int picks_ = 0;
   void Move(double t, double yaw, V3 T);
   void Keep(Other o);

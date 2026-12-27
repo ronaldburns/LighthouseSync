@@ -4,7 +4,7 @@ What LighthouseSync changed, newest first. The first two numbers of a version ar
 
 ## 2.0.2 (2026-12-26)
 
-- **Taking the headset off no longer throws the trackers off.** They could be 25 cm away for up to a minute after you put it back on.
+- **Trackers stay in place much better when you take the headset off.** They could be 25 cm away for up to a minute after you put it back on.
 - **The same for leaving the room and coming back.**
 - **The Tracking view shows the room in 3D.** Drag to turn it, scroll to zoom. The devices look as they do in SteamVR.
 - **Built on LHSync 2.0.1,** which fixes Steam Frames that lost one of their two upper cameras.

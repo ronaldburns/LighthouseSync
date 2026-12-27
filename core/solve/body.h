@@ -40,4 +40,10 @@ inline void AddBody(std::vector<Field> &f, const std::string &how, double da, do
   AddNum(f, "other_motion_corr", mb, 2);
 }
 
+// x after the headset space moved by (Ry(yaw), T).
+inline Alignment Moved(const Alignment &x, double yaw, V3 T) {
+  V3 t = Ry(yaw) * V3{x[1], x[2], x[3]} + T;
+  return Alignment{x[0] + yaw, t.x, t.y, t.z};
+}
+
 }  // namespace lhsync

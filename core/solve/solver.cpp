@@ -35,7 +35,7 @@ void Solver::Clear() {
   frames_.clear();
   has_x_ = has_anchor_ = has_acq_x_ = false;
   x_ = anchor_ = acq_x_ = X4{};
-  since_ = brk_ = last_acq_ = seen_ = last_id_ = last_layout_ = other_t_ = -1e18;
+  since_ = brk_ = last_acq_ = seen_ = last_id_ = last_layout_ = other_t_ = doubt_t_ = -1e18;
   id_said_.clear();
   stat_ = StepStat();
   has_stat_ = false;
@@ -165,11 +165,6 @@ void Solver::StationsMoved(double t) {
   other_.clear();
 }
 
-static X4 Moved(const X4 &x, double yaw, V3 T) {
-  V3 t = Ry(yaw) * V3{x[1], x[2], x[3]} + T;
-  return X4{x[0] + yaw, t.x, t.y, t.z};
-}
-
 static std::map<int, double> Raised(const std::map<int, double> &held, double up) {
   std::map<int, double> h;
   for (auto &kv : held) h[kv.first + (int)std::lround(up / kHeightBin)] = kv.second;
@@ -203,26 +198,40 @@ void Solver::Keep(Other o) {
   std::vector<std::string> keys;
   std::vector<V3> S, Z;
   Stations(keys, S, Z);
-  other_.erase(std::remove_if(other_.begin(), other_.end(), [&](const Other &k) { return Apart(k.x, o.x, S) < kOtherSame; }),
-               other_.end());
+  const auto same = [&](const Other &k) { return Apart(k.x, o.x, S) < kOtherSame || Apart(k.x, x_, S) < kOtherSame; };
+  other_.erase(std::remove_if(other_.begin(), other_.end(), same), other_.end());
+  if (Apart(o.x, x_, S) < kOtherSame) return;
   if (other_.size() >= kOthers) other_.erase(other_.begin());
   other_.push_back(std::move(o));
 }
 
 void Solver::Carry(double t, double yaw, V3 T) {
-  if (has_x_) Keep({x_, held_h_});
+  Other before{x_, held_h_};
   Move(t, yaw, T);
+  other_.clear();
+  if (has_x_) Keep(std::move(before));
   other_t_ = t;
+}
+
+void Solver::Nudge(double t, double yaw, V3 T) {
+  Move(t, yaw, T);
+  for (Other &o : other_) o.x = Moved(o.x, yaw, T);
 }
 
 void Solver::Uncarry(double t, double yaw, V3 T) {
   Move(t, -yaw, Ry(-yaw) * T * -1);
-  if (!other_.empty()) other_.pop_back();
+  if (has_x_) Keep({x_, held_h_});  // which drops the one from before the Carry
 }
 
-void Solver::Doubt(double t, double yaw, V3 T) {
-  if (has_x_) Keep({Moved(x_, yaw, T), Raised(held_h_, T.y)});
-  other_t_ = t;
+void Solver::Doubt(double t, double yaw, V3 T, bool again) {
+  if (again) other_ = undoubted_;
+  else undoubted_ = other_;
+  if (has_x_) {
+    const std::vector<Other> were = other_;
+    for (const Other &o : were) Keep({Moved(o.x, yaw, T), Raised(o.h, T.y)});
+    Keep({Moved(x_, yaw, T), Raised(held_h_, T.y)});
+  }
+  other_t_ = doubt_t_ = t;
 }
 
 bool Solver::Proven(double t) {
@@ -230,7 +239,9 @@ bool Solver::Proven(double t) {
   std::vector<V3> S, Z;
   Stations(keys, S, Z);
   if (!has_x_ || S.empty()) return true;
-  Rays r = Bright(GetRays(std::max({t - kProofSpan, other_t_, since_})));
+  Rays r = Bright(GetRays(std::max({t - kProofSpan, doubt_t_, since_})));
+  const size_t n0 = std::lower_bound(r.T.begin(), r.T.end(), t) - r.T.begin();  // those after it came before it was found
+  r.T.resize(n0); r.O.resize(n0); r.D.resize(n0); r.G.resize(n0); r.C.resize(n0); r.B.resize(n0); r.A.resize(n0);
   std::vector<int> in, near;
   Support(x_, S, Z, r, INLIER, in);
   Support(x_, S, Z, r, GATE, near);
@@ -243,7 +254,9 @@ bool Solver::Returns(double yaw, V3 T) const {
   std::vector<V3> S, Z;
   Stations(keys, S, Z);
   const X4 x = Moved(x_, yaw, T);
-  return has_x_ && std::any_of(other_.begin(), other_.end(), [&](const Other &o) { return Apart(o.x, x, S) < kReturnNear; });
+  return has_x_ && std::any_of(other_.begin(), other_.end(), [&](const Other &o) {
+    return Apart(o.x, x, S) < std::min(kReturnNear, Apart(o.x, x_, S) / 2);
+  });
 }
 
 void Solver::PoseBreak(double t) {
@@ -251,7 +264,7 @@ void Solver::PoseBreak(double t) {
   held_h_.clear();  // how far the headset space moved up is unknown
   held_t_ = -1e18;
   for (Other &o : other_) o.h.clear();
-  other_t_ = t;
+  other_t_ = doubt_t_ = t;
 }
 
 void Solver::DropHeights() {
@@ -426,8 +439,10 @@ StepStat Solver::Step(double /*now*/) {
       Reset(o.x);
       other_.swap(left);
       picks_++;
-    } else if (cur >= kOtherMin && cur > kBeat * most + kOtherMargin) {
-      other_.clear();
+    } else {
+      int fresh = 0;
+      for (auto &kv : st.last) fresh += kv.second > other_t_;
+      if ((cur >= kOtherMin && cur > kBeat * most + kOtherMargin) || (locked && fresh >= 2 && cur > most)) other_.clear();
     }
   }
   if (locked && sz.size() >= kDotMin && sz.size() >= 4u * big) {

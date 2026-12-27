@@ -119,8 +119,19 @@ class Simulation {
       Run(seconds / 100, [](double, const Transform &) {});
     }
   }
+  void Cover(bool on) { elsewhere_ = on; }  // its cameras
   void ComeBack() { elsewhere_ = false; }
-  void FindPlace() { jump_ = Pose(); }
+  void FindPlace() { jump_ = space_; }
+  // its space turns and moves, once and for all
+  void MoveSpace(double degrees, V3 by) { space_ = jump_ = {Ry(degrees / kDeg) * jump_.R, Ry(degrees / kDeg) * jump_.p + by}; }
+  // its tracking slides off by so much, with its cameras covered
+  void Slide(double seconds, V3 by) {
+    elsewhere_ = true;
+    for (int i = 0; i < 100; i++) {
+      jump_.p += by * .01;
+      Run(seconds / 100, [](double, const Transform &) {});
+    }
+  }
 
   // the furthest the alignment puts a base station from where it is (m); -1 without an alignment
   double Off() {
@@ -189,7 +200,7 @@ class Simulation {
   std::vector<Station> stations_;
   std::unique_ptr<room::Walk> walk_;
   room::Raw raw_;
-  Pose jump_;
+  Pose jump_, space_;
   double wander_deg_ = 0, wander_m_ = 0;
   bool ready_ = false, elsewhere_ = false;
   double pull_from_ = 0, pull_to_ = 0;
@@ -280,6 +291,7 @@ void StaysLevel(unsigned seed) {
 }
 
 const Setup kHome{"", 0, kUneven, 0, 1 / 30., 0.001, false, true, true};
+const Setup kQuestHome{"", 0, kUneven, 0, 0, 0, false, true, true, {9, 13, 6, 7}, room::kQuest2};
 
 // Somebody takes the headset off to wipe its lenses. It hasn't gone anywhere, even if its tracking says so for a moment
 void TakenOff(unsigned seed) {
@@ -327,6 +339,94 @@ void NewSpace(unsigned seed) {
   Check(right >= 0 && right < now - 25, "back in the room, with its space moved: right after %.1f s", right - now + 40);
 }
 
+const auto kNothing = [](double, const Transform &) {};
+
+double Worst(Simulation &room, double seconds) {
+  double worst = 0;
+  room.Run(seconds, [&](double, const Transform &) { worst = std::max(worst, room.Off()); });
+  return worst;
+}
+
+// How long it's off by more than 5 cm
+double Wrong(Simulation &room, double seconds) {
+  int n = 0;
+  room.Run(seconds, [&](double, const Transform &) { n += room.Off() > 0.05; });
+  return n * 0.05;
+}
+
+// A small correction of its tracking long before changes nothing about that
+void SmallThenLost(const Setup &setup, double rate, unsigned seed) {
+  Simulation room(setup, seed);
+  if (!room.ready()) return;
+  room.PosesAt(rate);
+  room.Run(60, kNothing);
+  room.MoveSpace(0, {.011, 0, 0});
+  room.Run(60, kNothing);
+  Check(room.Off() < 0.05, "aligned (%.1f cm off)", room.Off() * 100);
+  room.Slide(30, {.18, .02, -.15});
+  room.FindPlace();
+  room.Cover(false);
+  const double worst = Worst(room, 20);
+  Check(worst < 0.05, "it lost its place and found it again: %.1f cm off at most", worst * 100);
+}
+
+// Its cameras are covered for a few seconds, and its tracking slides off meanwhile
+void Covered(const Setup &setup, double rate, unsigned seed) {
+  Simulation room(setup, seed);
+  if (!room.ready()) return;
+  room.PosesAt(rate);
+  room.Run(60, kNothing);
+  room.Slide(4, {.18, 0, -.18});
+  room.FindPlace();
+  room.Cover(false);
+  const double worst = Worst(room, 20);
+  Check(worst < 0.05, "covered for 4 s: %.1f cm off at most", worst * 100);
+}
+
+// It moves twice, one right after the other, with base stations in sight
+void MovesTwice(double apart, unsigned seed) {
+  Simulation room(kHome, seed);
+  if (!room.ready()) return;
+  room.PosesAt(500);
+  room.Run(60, kNothing);
+  room.MoveSpace(8, {.12, 0, -.09});
+  room.Run(apart, kNothing);
+  room.MoveSpace(3, {-.02, .01, .1});
+  const double wrong = Wrong(room, 20);
+  Check(wrong < 0.3, "its space moved twice, %.1f s apart: off for %.1f s", apart, wrong);
+}
+
+// The same with nothing in sight: one move, the other, both or none of them, only what it sees later can tell
+void MovesTwiceUnseen(unsigned seed) {
+  Simulation room(kHome, seed);
+  if (!room.ready()) return;
+  room.PosesAt(500);
+  room.Run(60, kNothing);
+  room.Cover(true);
+  room.Run(10, kNothing);
+  room.MoveSpace(8, {.12, 0, -.09});
+  room.Run(1, kNothing);
+  room.MoveSpace(5, {-.1, .01, .2});
+  room.Run(10, kNothing);
+  room.Cover(false);
+  const double wrong = Wrong(room, 30);
+  Check(wrong < 5, "its space moved twice, out of sight: off for %.1f s", wrong);
+}
+
+// It jumps away as its cameras are covered, and back before they see anything again
+void ThereAndBack(unsigned seed) {
+  Simulation room(kHome, seed);
+  if (!room.ready()) return;
+  room.PosesAt(500);
+  room.Run(60, kNothing);
+  room.JumpHeadset();
+  room.Cover(true);
+  room.Run(15, kNothing);
+  room.FindPlace();
+  room.Run(.5, kNothing);
+  Check(room.Off() < 0.05, "away and back again: %.1f cm off", room.Off() * 100);
+}
+
 }  // namespace
 
 std::vector<test::Case> test::AlignmentTests() {
@@ -341,6 +441,13 @@ std::vector<test::Case> test::AlignmentTests() {
     cases.push_back({"comeback/taken-off-" + std::to_string(seed), [seed] { TakenOff(seed); }});
     cases.push_back({"comeback/other-room-" + std::to_string(seed), [seed] { OtherRoom(seed); }});
     cases.push_back({"comeback/new-space-" + std::to_string(seed), [seed] { NewSpace(seed); }});
+    cases.push_back({"comeback/small-then-lost-" + std::to_string(seed), [seed] { SmallThenLost(kHome, 500, seed); }});
+    cases.push_back({"comeback/small-then-lost-quest-" + std::to_string(seed), [seed] { SmallThenLost(kQuestHome, 90, seed); }});
+    cases.push_back({"comeback/covered-" + std::to_string(seed), [seed] { Covered(kHome, 500, seed); }});
+    cases.push_back({"comeback/covered-quest-" + std::to_string(seed), [seed] { Covered(kQuestHome, 90, seed); }});
+    cases.push_back({"comeback/moves-twice-" + std::to_string(seed), [seed] { MovesTwice(seed % 2 ? 0.3 : 0.8, seed); }});
+    cases.push_back({"comeback/moves-twice-unseen-" + std::to_string(seed), [seed] { MovesTwiceUnseen(seed); }});
+    cases.push_back({"comeback/there-and-back-" + std::to_string(seed), [seed] { ThereAndBack(seed); }});
   }
   return cases;
 }
