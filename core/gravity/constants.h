@@ -34,7 +34,7 @@ constexpr double kWarm = 600, kQWarm = 7e-6, kQ = 4e-7;
 constexpr double kQG = 3e-7;           // (m/s^2)^2 per s: drift of gravity in the reference frame
 // Sideways error of the host's orientation of a device: spread 0.05 m/s^2 (0.3 deg), time constant 300 s.
 constexpr double kSigTilt = 0.05, kTauTilt = 300;
-constexpr double kSigGx = 0.5;         // 0.5 m/s^2 (3 deg): spread of the sideways part of gravity before data
+constexpr double kSigGx = 0.5;         // 0.5 m/s^2 (3 deg): spread of the sideways part of gravity after the first window
 constexpr double kKeepSd = 0.05;       // 0.05 m/s^2: offsets with at most this spread are written to gravity.json
 constexpr double kApplySd = 0.25;      // 0.25 deg: a tilt with at most this spread is applied
 // 4: a tilt of at least this many times its spread is applied before the spread is down to kApplySd. One device starts at
@@ -46,10 +46,13 @@ constexpr double kHoldAfter = 1200, kHoldSd = 0.12;
 // 0.3 deg, 3: a held tilt is let go when a fit that could be applied (state 0) is further from it than kReleaseDeg and
 // kReleaseSds times its spread: the reference frame turned (a driver that keeps relearning its room tilts it).
 constexpr double kReleaseDeg = 0.3, kReleaseSds = 3;
-constexpr double kMaxTilt = 10;        // 10 deg: largest tilt applied.
+constexpr double kMaxTilt = 30;        // 30 deg: largest tilt applied. A station OpenHouse builds on, put up again, tilts its room.
 constexpr double kMaxGErr = 0.02;      // |G| within 2 % of g
 constexpr double kSigG = 0.05;         // 0.05 m/s^2: spread of |G| before data
 constexpr double kMovingSpin = 0.3;    // 0.3 rad/s: a window turning faster counts as moving
+// 0.3 m/s^2 on an axis: larger offsets are neither written to gravity.json nor taken from it. They come from a room tilted against
+// what its source says, whose poses are bent; so do those found with a tilt over kKeepTilt (5 deg).
+constexpr double kKeepMost = 0.3, kKeepTilt = 5;
 constexpr double kSaveEvery = 300;     // 300 s: least time between two writes of gravity.json
 constexpr double kOffsetMove = 0.01;   // 0.01 m/s^2: a kept offset moving this far is written again
 constexpr double kOffsetBetter = 0.8;  // a kept offset whose spread falls below this share is written again

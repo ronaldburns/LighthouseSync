@@ -471,6 +471,7 @@ bool EngineCore::Fit4(const std::map<std::string, V3> &raw, const std::map<std::
 // Drops the sightings, the fit and the applied transform; lighthouse devices stay uncorrected until the next lock.
 void EngineCore::ClearAlignment() {
   solver_.Clear();
+  found_ = false;
   {
     std::lock_guard<std::mutex> g(st_m_);
     last_st_ = StepStat();
@@ -501,6 +502,7 @@ void EngineCore::ResetRoom() {
     solver_.DropStations();
     sfile_ = RoomFile();
     frame_.Reset();
+    Overrule(false);
     steady_.clear();
     own_.clear();
     turn_said_ = M3();
@@ -604,16 +606,91 @@ bool EngineCore::GravityFrame(M3 &C, M3 &turn, std::string &key) {
   return true;
 }
 
+void EngineCore::Overrule(bool on) {
+  sfile_.by_cameras = on;
+  frame_.SetGravity(gravity_on_ && !on, gravity_);
+}
+
+void EngineCore::Relevelled(const std::map<std::string, std::pair<V3, M3>> &raw) {
+  frame_.Update(raw);
+  for (auto &kv : placed_) {
+    V3 p; M3 R;
+    frame_.Apply(kv.second.first, kv.second.second, p, R);
+    solver_.SetStation(kv.first, p, R);
+  }
+}
+
+// OpenHouse builds its room on one station. If that one is put up again somewhere else, the whole room is tilted, and
+// what OpenHouse makes of the trackers' own level is somewhere between the two, as it believes its room more. Then the
+// headset's cameras know better.
+void EngineCore::FindStep(const std::map<std::string, std::pair<V3, M3>> &raw, double now) {
+  if (!sfile_.loaded || frame_.ok() != 1 || raw.size() < 3 || paused_) return;
+  if (locked_) unlocked_ = -1;
+  else if (unlocked_ < 0) unlocked_ = now;
+  // One station reported in the wrong place looks like a tilted room too. So while the trackers say it's level, it is.
+  if (gravity_on_ && RotDeg(gravity_) < (sfile_.by_cameras ? kOverruleUntil : kOverruleFrom)) return;
+  found_ = found_ && now - last_find_ < kFoundFor;
+  const double every = found_ ? kFindEvery : locked_ || now - unlocked_ > kFindOften ? kFindSeldom : kFindEvery;
+  if (now - last_find_ < every || now - (locked_ ? lock_time_ : unlocked_) < kFindAfter) return;
+  last_find_ = now;
+  if (locked_ && solver_.StationsFit(now) >= 3) return;
+  Solver::LevelR at;
+  int support;
+  const int least = locked_ ? kBeat * solver_.ThinnedScore(solver_.x(), now) + kBeatMargin : 0;
+  const M3 trackers = gravity_ * T(sfile_.level);  // from the level the cameras found once, which may be from before another move
+  const bool got = solver_.FindLevel(now, sfile_.anchor_p, at, support, gravity_on_ && sfile_.by_cameras ? &trackers : nullptr) &&
+                   support > least && RotDeg(at.tilt) >= kFindLeast;
+  if (!got) {
+    found_ = false;
+    return;
+  }
+  const auto where = [&](const Solver::LevelR &l, const V3 &p) {
+    const V3 q = sfile_.anchor_p + l.tilt * (p - sfile_.anchor_p);
+    return Ry(l.x[0]) * q + V3{l.x[1], l.x[2], l.x[3]};
+  };
+  std::vector<std::string> keys;
+  std::vector<V3> S, Z;
+  solver_.Stations(keys, S, Z);
+  double apart = 0;
+  for (const V3 &s : S) apart = std::max(apart, norm(where(at, s) - where(found_at_, s)));
+  const bool same = found_ && apart < kFindSame && RotDeg(at.tilt * T(found_at_.tilt)) < kFindSameDeg;
+  found_ = true;
+  found_at_ = at;
+  if (!same) return;
+  found_ = false;
+  const M3 was = sfile_.by_cameras || !gravity_on_ ? sfile_.level : gravity_;
+  sfile_.level = at.tilt * was;
+  sfile_.level_n = 1;
+  level_far_ = false;
+  level_read_ = now;
+  Overrule(true);
+  SaveRoom();
+  Relevelled(raw);
+  solver_.DropHeights();
+  solver_.Reset(at.x);
+  emit_("level.found", {FNum("yaw_deg", at.x[0] * kDeg, 2), FNum("tx_m", at.x[1], 3), FNum("ty_m", at.x[2], 3),
+                        FNum("tz_m", at.x[3], 3), FInt("support", support), FInt("stations", at.stations),
+                        FNum("median_deg", at.med, 3), FNum("turn_deg", RotDeg(at.tilt), 2),
+                        FNum("level_deg", RotDeg(sfile_.level), 2), FBool("gravity", gravity_on_)});
+}
+
 // The camera level.
 void EngineCore::LevelStep(const std::map<std::string, std::pair<V3, M3>> &raw, double now) {
-  if (gravity_on_) return;  // the gravity filter's level is applied
+  if (gravity_on_ && sfile_.by_cameras && !paused_ && now - gravity_since_ > kGravitySettles &&
+      (RotDeg(gravity_ * T(sfile_.level)) < kLevelAgree || RotDeg(gravity_) < kOverruleUntil)) {
+    emit_("level.agreed", {FNum("level_deg", RotDeg(sfile_.level), 2), FNum("gravity_deg", RotDeg(gravity_), 2)});
+    Overrule(false);
+    SaveRoom();
+    Relevelled(raw);
+  }
+  if (gravity_on_ && !sfile_.by_cameras) return;  // the gravity filter's level is applied
   if (!sfile_.loaded || frame_.ok() != 1 || !solver_.has_x() || now - lock_time_ < kLevelSettle) return;
   if (!(BodyDist(solver_.x()) < kLevelBody)) return;
   Solver::LevelR lv;
   if (!solver_.Level(sfile_.anchor_p, lv)) return;
   if (lv.sd * kDeg > kLevelSd) return;  // the time slices disagree
   double step = RotDeg(lv.tilt);
-  if (RotDeg(lv.tilt * sfile_.level) > (frame_.room() ? kLevelMaxHeld : kMaxRot)) return;  // over the limit of a level
+  if (RotDeg(lv.tilt * sfile_.level) > (frame_.room() || sfile_.by_cameras ? kLevelMaxHeld : kMaxRot)) return;  // over the limit of a level
   bool moved = sfile_.level_n > 0 && step > kLevelJump;
   if (moved && (!level_far_ || RotDeg(lv.tilt * T(level_far_tilt_)) > kLevelJump / 2)) {
     level_far_ = true;  // the next reading decides
@@ -633,12 +710,7 @@ void EngineCore::LevelStep(const std::map<std::string, std::pair<V3, M3>> &raw, 
   sfile_.level = L;
   sfile_.level_n = n + 1;
   SaveRoom();
-  frame_.Update(raw);
-  for (auto &kv : placed_) {
-    V3 p; M3 R;
-    frame_.Apply(kv.second.first, kv.second.second, p, R);
-    solver_.SetStation(kv.first, p, R);
-  }
+  Relevelled(raw);
   X4 x = solver_.x();  // the alignment moved toward the reading's by the same share
   x[0] += share * Wrap(lv.x[0] - x[0]);
   for (int i = 1; i < 4; i++) x[i] += share * (lv.x[i] - x[i]);
@@ -657,7 +729,7 @@ void EngineCore::LayoutStep(const std::map<std::string, std::pair<V3, M3>> &raw,
   if (!was || frame_.miss() <= kMoved) bad_since_ = -1;
   else if (bad_since_ < 0) bad_since_ = now;
   double tilt = TiltDeg(frame_.Anchored());
-  if (!was || tilt <= kMaxRot) tilt_since_ = -1;
+  if (!was || sfile_.by_cameras || tilt <= kMaxRot) tilt_since_ = -1;
   else if (tilt_since_ < 0) tilt_since_ = now;
   std::string left = frame_.left();
   if (left != left_seen_) { left_seen_ = left; left_since_ = now; }
@@ -673,6 +745,7 @@ void EngineCore::LayoutStep(const std::map<std::string, std::pair<V3, M3>> &raw,
     sfile_.ref.insert(raw.begin(), raw.end());
     sfile_.level = M3();  // lighthouse space as it is now; the level is found again
     sfile_.level_n = 0;
+    Overrule(false);
     SaveRoom();
     bad_since_ = tilt_since_ = -1;
     left_since_ = now;
@@ -1163,6 +1236,7 @@ Transform EngineCore::TickStep(double now) {
         sfile_.anchor_R = a.second;
         sfile_.level = M3();  // lighthouse space as it is now; the level is found again
         sfile_.level_n = 0;
+        Overrule(false);
         SaveRoom();
         solver_.DropHeights();
         emit_("room.anchor_moved", {FStr("anchor", sfile_.anchor)});
@@ -1218,6 +1292,7 @@ Transform EngineCore::TickStep(double now) {
       bool fit = Seed(cs, x, miss);
       if (fit && miss < kSeedMiss) {
         solver_.Reset(x);
+        unseen_ = true;
         emit_("align.seeded", {FNum("yaw_deg", x[0] * kDeg, 3), FNum("tx_m", x[1], 4), FNum("ty_m", x[2], 4),
                                FNum("tz_m", x[3], 4), FNum("miss_cm", miss * 100, 1)});
       } else if (fit) {
@@ -1238,7 +1313,12 @@ Transform EngineCore::TickStep(double now) {
       const bool turned = far && Fit4(cs, were, x, miss) && miss < kSeedMiss;
       const bool drop = far && !turned && was_settled_;
       if (turned) solver_.Reset(x);
-      else if (drop) solver_.StationsMoved(now);
+      else if (far && unseen_) {  // it was saved with the stations where they aren't anymore
+        solver_.Forget();
+        unseen_ = false;
+        emit_("align.seed_dropped", {FNum("off_cm", off * 100, 0)});
+      }
+      if (drop) solver_.StationsMoved(now);
       std::vector<Field> f{FInt("epoch", (int64_t)epoch), FNum("moved_mm", epoch_moved * 1000, 1), FBool("sightings_dropped", drop)};
       if (turned) f.push_back(FBool("turned", true));
       emit_("station.epoch", f);
@@ -1256,6 +1336,15 @@ Transform EngineCore::TickStep(double now) {
         tried_ = false;
         emit_("room.proven", {FInt("stations", sure), FNum("median_deg", st.med, 3)});
       }
+    }
+    if (TwoFit(solver_.has_x(), st)) unseen_ = false;
+    // The saved alignment fits nothing, another one does, and it has the devices that are worn somewhere else in the room (or
+    // there are none, then it takes more). It only stands in the way: against a current alignment, far fewer others are tried.
+    const double worn = unseen_ && st.has_acq && !st.acq_cur ? BodyDist(solver_.x()) : 0;
+    if (worn >= kLevelBody ? st.acq_sa >= ACQ : std::isnan(worn) && st.acq_sa >= 2 * ACQ) {
+      solver_.Forget();
+      unseen_ = false;
+      emit_("align.seed_dropped", {FInt("support", st.acq_sa)});
     }
     bool reset = solver_.resets() != resets_seen_;
     if (reset) { resets_seen_ = solver_.resets(); lock_time_ = now; }
@@ -1382,6 +1471,7 @@ Transform EngineCore::TickStep(double now) {
         }
       }
     }
+    if (settled) FindStep(raw, now);
     if (settled && now - last_level_ >= kLevelStepEvery) {
       last_level_ = now;
       LevelStep(raw, now);

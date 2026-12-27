@@ -53,6 +53,7 @@ RoomFile::LoadResult RoomFile::Load(const std::string &path, int *error_line) {
   if (const JVal *lq = d.get("level")) level = ToM3(QuatOf(lq));
   if (const JVal *ln = d.get("level_n")) level_n = (int)ln->num();
   else level_n = RotDeg(level) > 0 ? 1 : 0;
+  if (const JVal *bc = d.get("level_by_cameras")) by_cameras = bc->num() != 0;
   if (const JVal *st = d.get("stations"))
     for (auto &kv : st->o) {
       if (const JVal *rp = kv.second.get("ref")) {
@@ -78,7 +79,9 @@ std::string RoomFile::Text() const {
   WriteQuat(w, ToQuat(anchor_R));
   w.Key("level");
   WriteQuat(w, ToQuat(level));
-  w.Key("level_n").Int(level_n).Key("stations").BeginObject();
+  w.Key("level_n").Int(level_n);
+  if (by_cameras) w.Key("level_by_cameras").Int(1);
+  w.Key("stations").BeginObject();
   std::set<std::string> keys;
   for (auto &kv : ref) keys.insert(kv.first);
   for (auto &kv : place) keys.insert(kv.first);

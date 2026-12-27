@@ -17,6 +17,7 @@ using namespace gravity;
 namespace {
 
 V3 Unit(V3 v) { return v * (1 / norm(v)); }
+double Largest(V3 v) { return std::max({std::fabs(v.x), std::fabs(v.y), std::fabs(v.z)}); }
 
 // n x n (row-major) inverse by Gauss-Jordan; false when singular.
 bool Invert(std::vector<double> &A, int n) {
@@ -462,14 +463,17 @@ GravityFit GravityFilter::LastFit() const {
 }
 
 // A device's offset enters the filter from gravity.json (spread at least kSigOffKept), else at 0; its tilt error at 0.
-int GravityFilter::Slot(const std::string &dev, double t) {
+// Gravity starts where the first window has it: a room whose stations were moved can be tilted by any angle.
+int GravityFilter::Slot(const GravityWindow &w) {
+  const std::string &dev = w.dev;
   auto it = slot_.find(dev);
   if (it != slot_.end()) return it->second;
   if (kx_.empty()) {
-    kx_ = {0, kG, 0};
+    const V3 u = Unit(w.y);
+    kx_ = {u.x * kG, u.y * kG, u.z * kG};
     kP_.assign(9, 0);
-    kP_[0] = kP_[8] = kSigGx * kSigGx;
-    kP_[4] = kSigG * kSigG;
+    for (int r = 0; r < 3; r++)
+      for (int c = 0; c < 3; c++) kP_[r * 3 + c] = u[r] * u[c] * (kSigG * kSigG - kSigGx * kSigGx) + (r == c ? kSigGx * kSigGx : 0);
   }
   int n = (int)kx_.size(), m = n + 5;
   std::vector<double> P(m * m, 0);
@@ -487,7 +491,7 @@ int GravityFilter::Slot(const std::string &dev, double t) {
   }
   kP_.swap(P);
   slot_[dev] = n;
-  born_[dev] = t;
+  born_[dev] = w.t;
   return n;
 }
 
@@ -497,7 +501,7 @@ const char *GravityFilter::TakeWindow(const GravityWindow &w) {
   if (seen.last > -1e299 && w.t - seen.last >= kWakeGap) seen.skip = w.t + kWakeSkip;
   seen.last = std::max(seen.last, w.t);
   if (w.t < seen.skip) return "wake";
-  int o = Slot(w.dev, w.t), n = (int)kx_.size();
+  int o = Slot(w), n = (int)kx_.size();
   double *P = kP_.data();
   if (kt_ >= 0 && w.t > kt_) {
     double dt = w.t - kt_;
@@ -640,7 +644,7 @@ void GravityFilter::Report(double now) {
     last_fit_.held = held_;
   }
   for (auto &kv : f.off)
-    if (kv.second.sd <= kKeepSd) {
+    if (kv.second.sd <= kKeepSd && deg <= kKeepTilt && Largest(kv.second.o) <= kKeepMost) {
       auto s = saved_.find(kv.first);
       if (s == saved_.end() || kv.second.sd < kOffsetBetter * s->second.sd ||
           norm(kv.second.o - s->second.o) > kOffsetMove) {
@@ -679,6 +683,7 @@ void GravityFilter::Load() {
     if (!o || !sd || sd->t != JVal::Num) continue;
     auto v = o->nums();
     if (v.size() != 3) continue;
+    if (Largest({v[0], v[1], v[2]}) > kKeepMost) continue;
     prior_[kv.first] = {{v[0], v[1], v[2]}, sd->n, wh && wh->t == JVal::Str ? wh->s : ""};
   }
   saved_ = prior_;

@@ -193,7 +193,7 @@ class GravityFilter : public ImuSink {
   void FindLag(Dev &d, const Rx &r, double now);
   void Windows(Dev &d, const Rx &r, const GravityRef &ref);
   const char *TakeWindow(const GravityWindow &w);
-  int Slot(const std::string &dev, double t);
+  int Slot(const GravityWindow &w);
   void Report(double now);
   void Load();
   void Save(double now);

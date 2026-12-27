@@ -91,8 +91,10 @@ class EngineCore {
   // tilt), the frame's turn on top of it now, the reference frame's key.
   bool GravityFrame(M3 &C, M3 &turn, std::string &key);
   void SetGravity(bool on, const M3 &tilt) {  // worker thread, as Tick
-    frame_.SetGravity(on, tilt);
+    if (on && !gravity_on_) gravity_since_ = last_step_;
     gravity_on_ = on;
+    gravity_ = tilt;
+    frame_.SetGravity(on && !sfile_.by_cameras, tilt);
   }
   void SetPaused(bool p) { paused_ = p; }
   // Drops the sightings, the alignment, the applied transform, the kept height and the headset's saved alignment.
@@ -191,7 +193,9 @@ class EngineCore {
   std::map<std::string, std::pair<V3, M3>> raw_;
   std::map<std::string, int> channels_;
   bool room_raw_ = false;
-  bool gravity_on_ = false;  // the gravity filter's level is applied (SetGravity)
+  bool gravity_on_ = false;  // the gravity filter has a level (SetGravity)
+  M3 gravity_;
+  double gravity_since_ = 0;  // s
   std::string origin_raw_ = "runtime", room_id_raw_;
   uint64_t epoch_raw_ = 0, epoch_ = 0;  // the source's epoch: as set, and as Tick last saw it
   bool have_epoch_ = false, was_settled_ = false;  // was_settled_: at the last solver step
@@ -278,6 +282,13 @@ class EngineCore {
   void DropPending();
   // raw: the stations as the source gives them (the frame follows these); placed_: as the solver gets them.
   void LevelStep(const std::map<std::string, std::pair<V3, M3>> &raw, double now);
+  void Overrule(bool on);
+  void FindStep(const std::map<std::string, std::pair<V3, M3>> &raw, double now);
+  void Relevelled(const std::map<std::string, std::pair<V3, M3>> &raw);  // the stations again, after a change of the level
+  double unlocked_ = -1, last_find_ = -1e18;  // s: since when there's no lock (-1: there is), the last FindStep
+  bool found_ = false;                        // it found something, which the next one has to agree with
+  Solver::LevelR found_at_;
+  bool unseen_ = false;  // the alignment is the saved one, and nothing seen since fits it
   void LayoutStep(const std::map<std::string, std::pair<V3, M3>> &raw, double now);
   int frame_resets_ = 0;   // room.reset and room.changed so far: each can give another frame under the same anchor
   std::string left_seen_;  // the station the layout fit leaves out, since left_since_
