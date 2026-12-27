@@ -472,7 +472,6 @@ bool EngineCore::Fit4(const std::map<std::string, V3> &raw, const std::map<std::
 void EngineCore::ClearAlignment() {
   solver_.Clear();
   found_ = false;
-  find_misses_ = 0;
   {
     std::lock_guard<std::mutex> g(st_m_);
     last_st_ = StepStat();
@@ -630,17 +629,24 @@ void EngineCore::FindStep(const std::map<std::string, std::pair<V3, M3>> &raw, d
   if (gravity_on_ && RotDeg(gravity_) < kOverruleFrom) return;
   if (locked_) unlocked_ = -1;
   else if (unlocked_ < 0) unlocked_ = now;
-  const double every = found_ ? kFindEvery : locked_ ? kFindEveryLocked : std::min(kFindEvery * (1 + find_misses_), kFindEveryMost);
-  if (now - last_find_ < every || now - (locked_ ? lock_time_ : unlocked_) < kFindAfter)
+  if (gravity_on_ && sfile_.by_cameras && !locked_ && now - unlocked_ > kLevelStale) {  // the stations were moved again since
+    emit_("level.dropped", {FNum("level_deg", RotDeg(sfile_.level), 2), FNum("gravity_deg", RotDeg(gravity_), 2)});
+    Overrule(false);
+    SaveRoom();
+    Relevelled(raw);
+    unlocked_ = now;
+    found_ = false;
     return;
+  }
+  found_ = found_ && now - last_find_ < kFoundFor;
+  const double every = found_ ? kFindEvery : locked_ || now - unlocked_ > kFindOften ? kFindSeldom : kFindEvery;
+  if (now - last_find_ < every || now - (locked_ ? lock_time_ : unlocked_) < kFindAfter) return;
   last_find_ = now;
   if (locked_ && solver_.StationsFit(now) >= 3) return;
   Solver::LevelR at;
   int support;
   const int least = locked_ ? kBeat * solver_.ThinnedScore(solver_.x(), now) + kBeatMargin : 0;
-  const bool got = solver_.FindLevel(now, sfile_.anchor_p, at, support) && support > least && RotDeg(at.tilt) >= kFindLeast &&
-                   (!gravity_on_ || RotDeg(at.tilt) <= kFindMost);
-  find_misses_ = got ? 0 : find_misses_ + 1;
+  const bool got = solver_.FindLevel(now, sfile_.anchor_p, at, support) && support > least && RotDeg(at.tilt) >= kFindLeast;
   if (!got) {
     found_ = false;
     return;
@@ -677,7 +683,7 @@ void EngineCore::FindStep(const std::map<std::string, std::pair<V3, M3>> &raw, d
 
 // The camera level.
 void EngineCore::LevelStep(const std::map<std::string, std::pair<V3, M3>> &raw, double now) {
-  if (gravity_on_ && sfile_.by_cameras && now - gravity_since_ > kGravitySettles &&
+  if (gravity_on_ && sfile_.by_cameras && !paused_ && now - gravity_since_ > kGravitySettles &&
       (RotDeg(gravity_ * T(sfile_.level)) < kLevelAgree || RotDeg(gravity_) < kOverruleUntil)) {
     emit_("level.agreed", {FNum("level_deg", RotDeg(sfile_.level), 2), FNum("gravity_deg", RotDeg(gravity_), 2)});
     Overrule(false);

@@ -173,9 +173,15 @@ bool Solver::FindLevel(double now, V3 pivot, LevelR &out, int &support) {
     for (int n : c) held += n >= LEVEL_CELLS;
     std::string lamp;
     if (held < LEVEL_STATIONS || MotionDenies(x) || OnLamp(x, keys, S, Z, r, lamp)) continue;
-    if (now < refused_until_ && Apart(x, refused_x_, S0) < kRefuseNear) continue;
     std::vector<V3> P, Zq;
     Predict(x, S, Z, P, Zq);
+    if (now < refused_until_) {
+      double apart = 0;
+      std::vector<V3> Pr, Zr;
+      Predict(refused_x_, S0, Z0, Pr, Zr);
+      for (size_t k = 0; k < K; k++) apart = std::max(apart, norm(P[k] - Pr[k]));
+      if (apart < kRefuseNear) continue;
+    }
     std::vector<double> in;
     for (size_t n = 0; n < r.size(); n++) {
       int k; double a;

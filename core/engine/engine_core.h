@@ -286,7 +286,6 @@ class EngineCore {
   void FindStep(const std::map<std::string, std::pair<V3, M3>> &raw, double now);
   void Relevelled(const std::map<std::string, std::pair<V3, M3>> &raw);  // the stations again, after a change of the level
   double unlocked_ = -1, last_find_ = -1e18;  // s: since when there's no lock (-1: there is), the last FindStep
-  int find_misses_ = 0;                       // calls in a row that found nothing
   bool found_ = false;                        // it found something, which the next one has to agree with
   Solver::LevelR found_at_;
   bool unseen_ = false;  // the alignment is the saved one, and nothing seen since fits it

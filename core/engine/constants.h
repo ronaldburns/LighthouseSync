@@ -112,13 +112,14 @@ constexpr double kLevelMaxHeld = 30.0;  // deg
 // Without an alignment that fits three stations: the search together with the tilt (EngineCore::FindStep). Two results
 // in a row that agree are taken.
 constexpr double kFindAfter = 20.0;        // s without a lock
-constexpr double kFindEvery = 3.0;         // s, and longer the more often it finds nothing
-constexpr double kFindEveryMost = 9.0;     // s
-constexpr double kFindEveryLocked = 15.0;  // s, with a lock on two stations
+constexpr double kFindEvery = 3.0;         // s,
+constexpr double kFindOften = 120.0;       // s without a lock; after that, and with a lock on two stations,
+constexpr double kFindSeldom = 15.0;       // s
+constexpr double kFoundFor = 10.0;         // s. The second result comes within this.
+constexpr double kLevelStale = 60.0;       // s without a lock until the cameras' level gives way to gravity's
 constexpr double kFindSame = 0.15;         // m
 constexpr double kFindSameDeg = 0.5;       // deg
 constexpr double kFindLeast = 1.2;         // deg. A level this near is no reason for not fitting.
-constexpr double kFindMost = 6.0;          // deg from the gravity level
 constexpr double kOverruleFrom = 5.0;      // deg. The gravity level has to be tilted this far for the cameras' to be taken instead,
 constexpr double kOverruleUntil = 4.0;     // deg, and is taken again once it's down to this.
 constexpr double kGravitySettles = 60.0;   // s

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <memory>
 
+#include "core/room/room_file.h"
 #include "support/room.h"
 #include "support/test.h"
 
@@ -116,7 +117,7 @@ class Simulation {
     sync_.SetCalibration(room::Calibration(setup_.headset), &error);
     sync_.SetChannels(Channels(stations_));
   }
-  void TellLevel() { sync_.SetGravity(room::Rx(-setup_.told / kDeg)); }
+  void TellLevel(double told) { sync_.SetGravity(room::Rx(-told / kDeg)); }
   // the headset's own tracking wanders around by up to so much, as real ones do
   void WanderHeadset(double degrees, double meters) { wander_deg_ = degrees, wander_m_ = meters; }
   // the headset finds itself somewhere else all at once, turned by 6 degrees
@@ -284,10 +285,7 @@ void NeverWrong(const Setup &setup, unsigned seed) {
   test::Note("%s", room.Spots().c_str());
   if (setup.headset != room::kSteamFrame && setup.clutter)  // the lamps can win for a while
     test::KnownLimit(!bad, "with lamps and no way to tell them by how often they're lit: wrong for %.0f s", bad * 0.05);
-  else if (setup.tilt >= 2) {  // with nothing to say how it's tilted, a wrong place can win for a while
-    test::KnownLimit(!bad, "tilted by %.1f degrees: wrong for %.0f s", setup.tilt, bad * 0.05);
-    Check(bad * 0.05 < 30, "wrong for %.0f s", bad * 0.05);
-  } else Check(!bad, "never wrong: a base station was %.1f cm off at most (%.1f s over %.0f cm)", worst * 100, bad * 0.05, wrong * 100);
+  else Check(!bad, "never wrong: a base station was %.1f cm off at most (%.1f s over %.0f cm)", worst * 100, bad * 0.05, wrong * 100);
   // with lamps it can't leave out, it takes its time over which way round the room is; far off level, it has to find that too
   Check(first >= 0 && first < ((setup.headset != room::kSteamFrame && setup.clutter) || setup.tilt >= 2 ? 100 : 60), "aligned after %.1f s", first);
   Check(!lost, "stays aligned");
@@ -321,6 +319,10 @@ const Setup kPutUpAgain[] = {{"moved", 6, kUneven, 12.1, 1 / 30., 0.001, false, 
                         {"moved-lamps", 6, kUneven, 12.1, 1 / 30., 0.001, true, false, true, {9, 13, 6, 7}, room::kSteamFrame, 0, 9.7},
                         {"moved-level-right", 3, kUneven, 12.1, 1 / 30., 0.001, true, false, true, {9, 13, 6, 7}, room::kSteamFrame, 0, 12.1},
                         {"moved-no-level", 3, kUneven, 8, 1 / 30., 0.001, false, false, true}};
+
+// The trackers can be further off than that
+const Setup kSaidLess[] = {{"moved-said-half", 3, kUneven, 12.1, 1 / 30., 0.001, false, false, true, {9, 13, 6, 7}, room::kSteamFrame, 0, 6},
+                           {"moved-far", 3, kUneven, 20, 1 / 30., 0.001, false, false, true, {9, 13, 6, 7}, room::kSteamFrame, 0, 13}};
 
 void StationsMoved(const Setup &setup, unsigned seed) {
   Simulation room(setup, seed);
@@ -365,10 +367,33 @@ void MovedThenRestarted(const Setup &setup, bool held, unsigned seed) {
   room.Restart();
   double worst = 0;
   room.Run(45, [&](double, const Transform &) { worst = std::max(worst, room.Off()); });
-  if (setup.told) room.TellLevel();
+  if (setup.told) room.TellLevel(setup.told);
   room.Run(200, [&](double, const Transform &) { worst = std::max(worst, room.Off()); });
   Check(worst < 0.05, "%.1f cm off at most after a restart", worst * 100);
   Check(room.Off() >= 0, "aligned in the end");
+}
+
+// The level the cameras found is saved, and then it's wrong: the base stations were moved again
+void SavedLevelWrong(double saved, unsigned seed) {
+  Simulation room(kPutUpAgain[2], seed);
+  if (!room.ready()) return;
+  room.HoldRoom();
+  room.Run(100, [](double, const Transform &) {});
+  Check(room.Off() >= 0 && room.Off() < 0.05, "aligned (%.1f cm off)", room.Off() * 100);
+  RoomFile file;
+  const std::string path = test::Dir() + "/room.json";
+  if (!Check(file.Load(path) == RoomFile::LoadResult::Ok, "the room is saved")) return;
+  file.level = room::Rx(-saved / kDeg);
+  file.by_cameras = true;
+  file.Save(path);
+  room.Restart();
+  room.TellLevel(kPutUpAgain[2].told);
+  double right = -1;
+  room.Run(300, [&](double t, const Transform &) {
+    if (room.Off() < 0 || room.Off() > 0.05) right = -1;
+    else if (right < 0) right = t - 100;
+  });
+  Check(right >= 0 && right < 250, "saved as %.1f degrees: right from %.0f s on (%.1f cm off in the end)", saved, right, room.Off() * 100);
 }
 
 const Setup kHome{"", 0, kUneven, 0, 1 / 30., 0.001, false, true, true};
@@ -721,6 +746,12 @@ std::vector<test::Case> test::AlignmentTests() {
   for (const Setup &setup : kPutUpAgain)
     for (int seed = 1; seed <= setup.seeds; seed++)
       cases.push_back({std::string("stations/") + setup.name + "-" + std::to_string(seed), [&setup, seed] { StationsMoved(setup, seed); }});
+  for (const Setup &setup : kSaidLess)
+    for (int seed = 1; seed <= setup.seeds; seed++)
+      cases.push_back({std::string("stations/") + setup.name + "-" + std::to_string(seed), [&setup, seed] { StationsMoved(setup, seed); }});
+  for (int saved : {-12, 0, 5, 8, 17, 20})
+    for (int seed = 1; seed <= 2; seed++)
+      cases.push_back({"stations/saved-level-" + std::to_string(saved) + "-" + std::to_string(seed), [saved, seed] { SavedLevelWrong(saved, seed); }});
   for (int seed = 1; seed <= 6; seed++) {
     const std::string n = std::to_string(seed);
     cases.push_back({"stations/one-wrong-" + n, [seed] { WrongStation(kUneven, 1, true, seed); }});
