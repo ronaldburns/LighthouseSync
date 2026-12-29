@@ -6,7 +6,6 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
-#include <numeric>
 #include <unordered_map>
 
 #include "core/math/linalg.h"
@@ -284,7 +283,7 @@ void Solver::Regain(double now, int cur, int sa) {
   std::vector<std::string> keys;
   std::vector<V3> S, Z;
   Stations(keys, S, Z);
-  Rays r = GetRays(std::max(now - ACQ_WIN, since_));
+  Rays r = GetRays(std::max(now - ACQ_WIN, AcqSince()));
   X4 x = x_;
   for (double gate : {16.0, 6.0, GATE, 0.6}) {
     FitR f = Fit(x, S, Z, r, now, gate, nullptr, nullptr, DimGate());
@@ -481,7 +480,7 @@ StepStat Solver::Step(double /*now*/) {
       }
     }
     if (got) {
-      Rays ra = Bright(GetRays(std::max(now - ACQ_WIN, since_)));
+      Rays ra = Bright(GetRays(std::max(now - ACQ_WIN, AcqSince())));
       std::string lamp, lamp_c;
       bool on_lamp = OnLamp(xa, ra, lamp), cur_lamp = has_x_ && OnLamp(x_, ra, lamp_c);
       int cur = has_x_ && !cur_lamp ? ThinnedScore(x_, now) : 0;

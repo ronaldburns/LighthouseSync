@@ -2,6 +2,13 @@
 
 What LighthouseSync changed, newest first. The first two numbers of a version are the version of [LHSync](https://github.com/LHSync/LHSync/releases) it's built on, so 2.0.1 is LHSync 2.0 with LighthouseSync's own changes. Up to 1.28 that was [QuestLHSync](https://github.com/CreoleVR/QuestLHSync/releases), which LHSync replaced. The downloads and pull requests from then are in [LighthouseSync-old](https://github.com/ronaldburns/LighthouseSync-old/releases).
 
+## 2.0.4 (2026-12-29)
+
+- **Trackers come back faster after your headset loses its place.** That's when it finds itself again somewhere else while its cameras can't see a base station. In recordings trackers were back in place within 12 seconds. It used to take up to 23.
+- **Built on LHSync 2.0.2.**
+
+Everything in detail: [release notes for 2.0.4](docs/releases/2.0.4.md).
+
 ## 2.0.3 (2026-12-27)
 
 - **Base stations can be moved.** After you put them up somewhere else, trackers could stay meters off for good. LighthouseSync now notices that what it saved doesn't fit anymore and lines everything up again.

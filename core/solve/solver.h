@@ -1,6 +1,7 @@
 // Solver: sightings (rays in headset space) and station poses (reference frame) to the alignment x = (yaw, t),
 // p_headset = Ry(yaw) p_reference + t.
 #pragma once
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -211,6 +212,8 @@ class Solver {
   struct Other { X4 x{}; std::map<int, double> h; };
   std::vector<Other> other_;
   double other_t_ = -1e18;  // the last jump
+  // Acquisitions use the sightings from this time on, none from before a jump that is still open.
+  double AcqSince() const { return other_.empty() ? since_ : std::max(since_, other_t_); }
   struct Last {
     bool can = false, moved = false;
     double t = 0, yaw = 0;
